@@ -1,6 +1,12 @@
 #!/bin/bash
 cd "$(dirname "$0")/.." || exit 1
 
+echo "== teste unitario do estado do dispositivo (sem CUSE) =="
+if ! make -s test-unit; then
+    echo "teste unitario falhou"
+    exit 1
+fi
+
 if [ ! -c /dev/vbuf ]; then
     echo "/dev/vbuf nao existe. Rode antes, em outro terminal: make run"
     exit 1
