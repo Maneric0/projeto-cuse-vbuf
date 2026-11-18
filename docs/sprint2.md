@@ -3,8 +3,9 @@
 **Objetivo:** daemon CUSE que registra `/dev/vbuf` e responde a `open`, `read`, `write` e
 `release`, com estado protegido por mutex e build reproduzível.
 
-**Status:** implementado. As evidências de execução devem ser coletadas na VM e
-registradas em `docs/testes.md` (seção 5).
+**Status:** implementado e validado no WSL2 (build `-Werror`, unitário, integração e
+Valgrind). Falta repetir as evidências na VM oficial; ver `docs/testes.md` (seção 5) e
+`docs/validacao_wsl.md`.
 
 ## Entregas
 

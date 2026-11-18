@@ -3,8 +3,8 @@
 **Objetivo:** completar a interface de controle (`ioctl`), implementar a máquina de
 estados OFFLINE/ONLINE/SUSPENSO, garantir thread-safety e consolidar a suite de testes.
 
-**Status:** implementado. Falta apenas anexar as evidências de Helgrind/Valgrind e da
-execução dos 50 clientes na VM (ver `docs/testes.md`).
+**Status:** implementado e validado no WSL2 (Helgrind, Valgrind e 50 clientes). Falta
+repetir na VM oficial e anexar os prints; ver `docs/validacao_wsl.md`.
 
 ## Entregas
 
