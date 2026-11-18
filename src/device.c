@@ -52,6 +52,7 @@ ssize_t device_write(const char *dados, size_t tamanho)
     if (tamanho > VBUF_CAPACIDADE - g_device.tamanho)
         return falhar(-ENOSPC);
 
+    /* Sempre ao final: o CUSE envia offset 0. */
     memcpy(g_device.buffer + g_device.tamanho, dados, tamanho);
     g_device.tamanho += tamanho;
     g_device.stats.write_count++;
@@ -74,6 +75,7 @@ ssize_t device_read(char *destino, size_t tamanho, size_t *posicao)
     size_t lidos = tamanho < disponivel ? tamanho : disponivel;
 
     memcpy(destino, g_device.buffer + inicio, lidos);
+
     *posicao = inicio + lidos;
     g_device.stats.read_count++;
     g_device.stats.bytes_read += lidos;
@@ -134,6 +136,19 @@ void device_get_stats(struct vbuf_stats *stats)
     stats->tamanho = g_device.tamanho;
     stats->modo = (int32_t)g_device.modo;
     pthread_mutex_unlock(&g_device.lock);
+}
+
+const char *device_nome_modo(int modo)
+{
+    switch (modo) {
+    case MODO_OFFLINE:
+        return "OFFLINE";
+    case MODO_ONLINE:
+        return "ONLINE";
+    case MODO_SUSPENSO:
+        return "SUSPENSO";
+    }
+    return "DESCONHECIDO";
 }
 
 static void incrementar(uint64_t *contador)

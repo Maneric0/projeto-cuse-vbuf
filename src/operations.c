@@ -1,5 +1,6 @@
 #include "operations.h"
 #include "device.h"
+#include "log.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -15,34 +16,52 @@ static size_t *posicao_da_sessao(struct fuse_file_info *fi)
 static void registrar(const char *operacao, ssize_t resultado)
 {
     if (resultado < 0)
-        fprintf(stderr, "[vbuf] %-8s -> erro: %s\n", operacao, strerror((int)-resultado));
+        log_debug("%s -> erro: %s", operacao, strerror((int)-resultado));
     else
-        fprintf(stderr, "[vbuf] %-8s -> %zd bytes (buffer: %lu/%d)\n", operacao, resultado,
-                (unsigned long)device_get_size(), VBUF_CAPACIDADE);
+        log_debug("%s -> %zd bytes (buffer: %zu/%d)", operacao, resultado,
+                  (size_t)device_get_size(), VBUF_CAPACIDADE);
+}
+
+static void vbuf_init(void *userdata, struct fuse_conn_info *conn)
+{
+    (void)userdata;
+    log_info("sessao CUSE iniciada (protocolo FUSE %u.%u)",
+             conn->proto_major, conn->proto_minor);
+}
+
+static void vbuf_destroy(void *userdata)
+{
+    (void)userdata;
+    log_info("sessao CUSE encerrada");
 }
 
 static void vbuf_open(fuse_req_t req, struct fuse_file_info *fi)
 {
-    size_t *posicao = calloc(1, sizeof(size_t));
+    size_t *posicao = calloc(1, sizeof(*posicao));
     if (posicao == NULL) {
+        device_count_error();
+        log_erro("open: sem memoria para o cursor de leitura");
         fuse_reply_err(req, ENOMEM);
         return;
     }
+
     fi->fh = (uintptr_t)posicao;
     fi->nonseekable = 1;
     device_count_open();
-    fprintf(stderr, "[vbuf] open\n");
+    log_debug("open");
     fuse_reply_open(req, fi);
 }
 
 static void vbuf_release(fuse_req_t req, struct fuse_file_info *fi)
 {
     free(posicao_da_sessao(fi));
-    fprintf(stderr, "[vbuf] release\n");
+    log_debug("release");
     fuse_reply_err(req, 0);
 }
 
-static void vbuf_read(fuse_req_t req, size_t size, off_t off, struct fuse_file_info *fi)
+/* off do CUSE e sempre 0; o cursor em fi->fh garante o EOF. */
+static void vbuf_read(fuse_req_t req, size_t size, off_t off,
+                      struct fuse_file_info *fi)
 {
     char dados[VBUF_CAPACIDADE];
     (void)off;
@@ -50,10 +69,11 @@ static void vbuf_read(fuse_req_t req, size_t size, off_t off, struct fuse_file_i
     ssize_t lidos = device_read(dados, size < sizeof(dados) ? size : sizeof(dados),
                                 posicao_da_sessao(fi));
     registrar("read", lidos);
-    if (lidos < 0)
+    if (lidos < 0) {
         fuse_reply_err(req, (int)-lidos);
-    else
-        fuse_reply_buf(req, dados, (size_t)lidos);
+        return;
+    }
+    fuse_reply_buf(req, dados, (size_t)lidos);
 }
 
 static void vbuf_write(fuse_req_t req, const char *buf, size_t size, off_t off,
@@ -64,16 +84,36 @@ static void vbuf_write(fuse_req_t req, const char *buf, size_t size, off_t off,
 
     ssize_t escritos = device_write(buf, size);
     registrar("write", escritos);
-    if (escritos < 0)
+    if (escritos < 0) {
         fuse_reply_err(req, (int)-escritos);
-    else
-        fuse_reply_write(req, (size_t)escritos);
+        return;
+    }
+    fuse_reply_write(req, (size_t)escritos);
 }
 
-static void responder_dados(fuse_req_t req, const void *dados, size_t tamanho, size_t out_bufsz)
+static const char *nome_ioctl(unsigned int cmd)
+{
+    switch (cmd) {
+    case VBUF_RESET:
+        return "VBUF_RESET";
+    case VBUF_GET_STATS:
+        return "VBUF_GET_STATS";
+    case VBUF_SET_MODE:
+        return "VBUF_SET_MODE";
+    case VBUF_GET_MODE:
+        return "VBUF_GET_MODE";
+    case VBUF_GET_SIZE:
+        return "VBUF_GET_SIZE";
+    }
+    return "desconhecido";
+}
+
+static void responder_dados(fuse_req_t req, const void *dados, size_t tamanho,
+                            size_t out_bufsz)
 {
     if (out_bufsz < tamanho) {
         device_count_error();
+        log_erro("ioctl: buffer de saida pequeno (%zu < %zu)", out_bufsz, tamanho);
         fuse_reply_err(req, EINVAL);
         return;
     }
@@ -91,27 +131,38 @@ static void responder_status(fuse_req_t req, int resultado)
 static int alterar_modo(const void *in_buf, size_t in_bufsz)
 {
     int modo;
+    int resultado;
+
     if (in_bufsz != sizeof(modo)) {
         device_count_error();
         return -EINVAL;
     }
     memcpy(&modo, in_buf, sizeof(modo));
-    return device_set_mode(modo);
+
+    resultado = device_set_mode(modo);
+    if (resultado == 0)
+        log_info("modo alterado para %s", device_nome_modo(modo));
+    return resultado;
 }
 
-static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg, struct fuse_file_info *fi,
-                       unsigned flags, const void *in_buf, size_t in_bufsz, size_t out_bufsz)
+static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
+                       struct fuse_file_info *fi, unsigned flags,
+                       const void *in_buf, size_t in_bufsz, size_t out_bufsz)
 {
+    unsigned int comando = (unsigned int)cmd;
+
     (void)arg;
     (void)fi;
     (void)flags;
 
     device_count_ioctl();
-    fprintf(stderr, "[vbuf] ioctl    -> cmd 0x%08x\n", (unsigned int)cmd);
+    log_debug("ioctl %s (0x%08x, in=%zu, out=%zu)", nome_ioctl(comando),
+              comando, in_bufsz, out_bufsz);
 
-    switch ((unsigned int)cmd) {
+    switch (comando) {
     case VBUF_RESET:
         device_reset();
+        log_debug("buffer zerado");
         responder_status(req, 0);
         break;
     case VBUF_SET_MODE:
@@ -135,11 +186,15 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg, struct fuse_file_info
     }
     default:
         device_count_error();
+        log_debug("ioctl desconhecido 0x%08x", comando);
         fuse_reply_err(req, ENOTTY);
+        break;
     }
 }
 
 const struct cuse_lowlevel_ops vbuf_ops = {
+    .init = vbuf_init,
+    .destroy = vbuf_destroy,
     .open = vbuf_open,
     .read = vbuf_read,
     .write = vbuf_write,

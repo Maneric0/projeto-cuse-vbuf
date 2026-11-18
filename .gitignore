@@ -1,5 +1,9 @@
 *.o
+*.d
 vbuf
 client
+tests/device_unit
 build/
 *.swp
+core
+vgcore.*
