@@ -1,0 +1,158 @@
+# Plano e matriz de testes
+
+Este documento descreve como validar o `vbuf` e o que cada teste cobre. A execução
+completa depende da VM Ubuntu com o módulo `cuse` carregado (ver `docs/setup.md`).
+
+## 1. Camadas de teste
+
+| Camada | O que usa | Precisa de root/CUSE? | Onde |
+|---|---|---|---|
+| Unitário | `src/device.c` compilado direto | não | `tests/device_unit.c` |
+| Integração | `/dev/vbuf` real + cliente C + shell | sim (daemon) | `tests/test_*.sh` |
+| Concorrência | 50 processos + teste unitário multithread | sim | `test_stress.sh`, `device_unit` |
+| Robustez | valgrind, Helgrind, cppcheck | não para o unitário | `make helgrind`, `make valgrind`, `make check` |
+
+O teste unitário existe para dar um ciclo rápido de feedback: valida buffer, modos,
+estatísticas e corrida de escritores **sem** subir CUSE. Ele é executado primeiro por
+`scripts/run_tests.sh`.
+
+## 2. Como rodar
+
+```bash
+make                       # compila vbuf, client e (com make test) o unitário
+make test-unit             # testes de lógica, sem root
+make run                   # terminal 1: daemon em foreground
+make test                  # terminal 2: unitário + todas as suites de integração
+```
+
+Suite individual:
+
+```bash
+bash tests/test_basic.sh
+bash tests/test_ioctl.sh
+bash tests/test_errors.sh
+bash tests/test_estados.sh
+bash tests/test_stress.sh
+```
+
+Cada script retorna 0 se todos os casos passaram e imprime `[OK]`/`[FALHA]` por caso.
+
+## 3. Matriz de casos
+
+### 3.1 Básico (`test_basic.sh`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| B1 | `/dev/vbuf` existe e é dispositivo de caractere | `[ -c /dev/vbuf ]` |
+| B2 | `echo HELLO > /dev/vbuf` | sem erro |
+| B3 | `cat /dev/vbuf` | `HELLO` e EOF (não entra em loop) |
+| B4 | Segundo write | append: `HELLO` + `WORLD` |
+| B5 | `VBUF_GET_SIZE` após 2 writes | 12 |
+| B6 | `VBUF_RESET` | tamanho 0 |
+| B7 | `cat` após reset | saída vazia |
+
+### 3.2 ioctl (`test_ioctl.sh`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| I1 | `GET_MODE` inicial | `ONLINE` |
+| I2 | `GET_SIZE` inicial | `0` |
+| I3 | `GET_SIZE` após `write abc` | `3` |
+| I4 | `GET_STATS` | responde e mostra os contadores |
+| I5 | `write` incrementa `write_count` | delta 1 |
+| I6 | `SET_MODE 2` + `GET_MODE` | `SUSPENSO` |
+| I7 | `SET_MODE 1` + `GET_MODE` | `ONLINE` |
+| I8 | `SET_MODE 0` + `GET_MODE` | `OFFLINE` |
+| I9 | `GET_SIZE` em OFFLINE | funciona (ioctl independe do modo) |
+| I10 | `SET_MODE 3` | `EINVAL` |
+| I11 | `RESET` + `GET_SIZE` | `0` e buffer vazio |
+
+### 3.3 Erros (`test_errors.sh`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| E1 | ioctl desconhecido | `ENOTTY` (`inappropriate ioctl`) |
+| E2 | `SET_MODE 9` / `SET_MODE -1` | `EINVAL` |
+| E3 | write com buffer cheio (4096 bytes) | `ENOSPC` |
+| E4 | write de 4097 bytes | `ENOSPC` |
+| E5 | read em SUSPENSO | `EAGAIN` (`temporarily unavailable`) |
+| E6 | write em SUSPENSO | `EAGAIN` |
+| E7 | read em OFFLINE | `ENODEV` (`no such device`) |
+| E8 | transição OFFLINE → SUSPENSO | `EPERM` (`not permitted`) |
+
+### 3.4 Estados (`test_estados.sh`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| S1 | modo inicial após `limpar` | `ONLINE` |
+| S2 | ONLINE → SUSPENSO → OFFLINE | transições aceitas |
+| S3 | write em SUSPENSO | `EAGAIN` |
+| S4 | read em OFFLINE | `ENODEV` |
+| S5 | OFFLINE → SUSPENSO | `EPERM` |
+| S6 | modo inexistente (7) | `EINVAL` |
+| S7 | OFFLINE → ONLINE | aceita |
+| S8 | write > 4096 | `ENOSPC` |
+| S9 | ioctl desconhecido | `ENOTTY` |
+
+### 3.5 Concorrência (`test_stress.sh`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| C1 | 50 escritores simultâneos (`client_NN\n`) | 50 linhas no buffer |
+| C2 | integridade | 50 valores distintos, nenhum intercalado |
+| C3 | tamanho | 500 bytes (50 × 10) |
+
+### 3.6 Unitário (`tests/device_unit.c`)
+
+- estado inicial (`ONLINE`, buffer vazio);
+- write/read com cursor, EOF e cursores independentes;
+- transições válidas e inválidas da máquina de estados;
+- `-ENODEV`, `-EAGAIN`, `-EPERM`, `-EINVAL`, `-ENOSPC`;
+- reset;
+- contadores (`write_count`, `bytes_written`, `tamanho`, `modo`);
+- 8 threads × 10 blocos de 8 bytes: tamanho 640, `write_count` +80, nenhum bloco
+  intercalado, 10 blocos por thread.
+
+## 4. Robustez e ferramentas
+
+```bash
+make test-unit
+make helgrind      # valgrind --tool=helgrind no teste unitário
+make valgrind      # daemon em foreground sob valgrind (Ctrl+C para sair)
+make check         # cppcheck em src/ e tests/
+```
+
+Para o relatório, capture também:
+
+```bash
+strace -e trace=openat,read,write,ioctl,close ./client stats
+lsmod | grep cuse
+ls -l /dev/vbuf
+```
+
+## 5. Validação
+
+A suite foi executada em 18/11/2026 no WSL2 (Ubuntu 26.04, kernel 6.18, libfuse 3.18.2,
+gcc 15.2) — ver `docs/validacao_wsl.md`. Resultado: build com `-Werror` sem warnings,
+37 verificações unitárias, 53 casos de integração, Helgrind e Valgrind sem erros.
+
+- [x] `make` sem warnings (`-Wall -Wextra -Wpedantic -Wshadow`, inclusive com `-Werror`)
+- [x] `make test-unit` com todos os `[OK]`
+- [x] `make test` com `TODAS AS SUITES PASSARAM`
+- [x] `make helgrind` sem erros de corrida
+- [x] daemon sob `valgrind --leak-check=full` sem leaks
+- [x] `cppcheck` sem avisos críticos (apenas sugestões de `const`)
+- [ ] repetir na VM oficial (Ubuntu 22.04) e anexar prints
+- [ ] `strace` mostrando as syscalls chegando ao daemon
+- [ ] print de `/dev/vbuf` (`ls -l`) e de `lsmod | grep cuse`
+
+## 6. Limitações conhecidas dos testes
+
+- Os testes de integração exigem o daemon rodando e `/dev/vbuf` acessível (regra udev
+  `0666` ou `sudo chmod`). O `run_tests.sh` tenta ajustar a permissão.
+- Estatísticas são **acumuladas** entre execuções; `VBUF_RESET` limpa o buffer, não os
+  contadores. Por isso os testes comparam deltas em vez de valores absolutos.
+- O teste de concorrência usa 50 processos; em máquinas muito lentas pode ser necessário
+  aumentar timeouts do shell, mas o daemon serializa as escritas e não perde dados.
+- `dd` pode reportar erro parcial; os testes verificam a mensagem `No space left on
+  device` e o estado final do buffer.
