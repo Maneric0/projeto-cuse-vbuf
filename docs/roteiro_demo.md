@@ -2,8 +2,9 @@
 
 **Terminal 1 — daemon com o protocolo visível**
 ```bash
-make debug        # sudo ./vbuf -f -d : mostra cada mensagem FUSE (opcode READ, WRITE, IOCTL...)
+VBUF_LOG=debug make debug   # sudo ./vbuf -f -d : log do vbuf + mensagens FUSE
 ```
+O log mostra `open`, `read`, `write`, `ioctl` com tamanhos e o modo em uso.
 
 **Terminal 2 — o dispositivo se comporta como um arquivo de /dev**
 ```bash
@@ -31,7 +32,9 @@ strace -e trace=openat,read,write,ioctl,close ./client stats
 
 **Testes automatizados e concorrência**
 ```bash
-make test                       # inclui 50 escritores simultâneos sem perder dados
+make test-unit                  # lógica do dispositivo, sem root (8 threads)
+make test                       # unitário + suites, inclui 50 escritores simultâneos
+make helgrind                   # prova de ausência de data races no unitário
 ```
 
 **Pontos para comentar**
@@ -39,4 +42,5 @@ make test                       # inclui 50 escritores simultâneos sem perder d
 2. Se o daemon morre, o `/dev/vbuf` some e o SO continua de pé.
 3. Descoberta: CUSE sempre manda offset 0 → cursor de leitura próprio por `open`.
 4. Padrão lock → copiar → unlock → reply, validado com Helgrind.
-5. Próximos passos: logging em níveis, métricas de latência (CSV), traces, relatório.
+5. Próximos passos (Sprint 4): métricas de latência em CSV, traces, diagramas, relatório e
+   slides.
