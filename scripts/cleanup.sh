@@ -1,4 +1,17 @@
 #!/bin/bash
-sudo pkill -x vbuf && echo "daemon vbuf encerrado" || echo "daemon vbuf nao estava rodando"
+for daemon in vbuf vmouse; do
+    if sudo pkill -x "$daemon"; then
+        echo "daemon $daemon encerrado"
+    else
+        echo "daemon $daemon nao estava rodando"
+    fi
+done
 sleep 1
-[ -e /dev/vbuf ] && echo "aviso: /dev/vbuf ainda existe" || echo "/dev/vbuf removido"
+
+for dev in /dev/vbuf /dev/vmouse; do
+    if [ -e "$dev" ]; then
+        echo "aviso: $dev ainda existe"
+    else
+        echo "$dev removido"
+    fi
+done

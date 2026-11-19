@@ -1,6 +1,8 @@
 #!/bin/bash
 DEV=/dev/vbuf
 CLIENT="$(dirname "$0")/../client"
+DEV_MOUSE=/dev/vmouse
+CLIENT_MOUSE="$(dirname "$0")/../mouse_client"
 falhas=0
 
 suite() { echo; echo "== $1 =="; }
