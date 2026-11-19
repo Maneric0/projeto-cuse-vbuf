@@ -1,8 +1,11 @@
 *.o
 *.d
 vbuf
+vmouse
 client
+mouse_client
 tests/device_unit
+tests/mouse_unit
 build/
 *.swp
 core
