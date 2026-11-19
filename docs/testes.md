@@ -113,12 +113,33 @@ Cada script retorna 0 se todos os casos passaram e imprime `[OK]`/`[FALHA]` por 
 - 8 threads × 10 blocos de 8 bytes: tamanho 640, `write_count` +80, nenhum bloco
   intercalado, 10 blocos por thread.
 
+### 3.7 Mouse simulado (`test_mouse.sh` + `mouse_unit.c`)
+
+| ID | Caso | Resultado esperado |
+|---|---|---|
+| M1 | `GET_STATE` após reset | `x=400`, `y=300`, botões 0, modo `PAUSADO` |
+| M2 | `inject 10 5` | estado `x=410`, `y=305`, 3 eventos na fila |
+| M3 | `dump 3` | `REL_X 10`, `REL_Y 5`, `SYN_REPORT` |
+| M4 | contadores após leitura | fila 0, `lidos` +3 |
+| M5 | `inject 0 0 1` | botão pressionado, `EV_KEY BTN_LEFT 1` |
+| M6 | `inject 0 0 0` | botão solto |
+| M7 | `resume` + espera | gerador produz eventos e o ponteiro se move |
+| M8 | `pause` + espera | contador de gerados não aumenta |
+| M9 | `reset` | volta a `x=400`, `y=300`, fila 0 |
+| M10 | ioctl desconhecido | `ENOTTY` |
+| M11 | `SET_MODE 5` | `EINVAL` |
+| M12 | unitário: fila cheia (256) | 344 eventos descartados em 600 gerados |
+| M13 | unitário: consistência | `gerados = lidos + fila + descartados` |
+| M14 | unitário: thread geradora | start/pause/resume/stop sem gerar após parar |
+
 ## 4. Robustez e ferramentas
 
 ```bash
 make test-unit
-make helgrind      # valgrind --tool=helgrind no teste unitário
-make valgrind      # daemon em foreground sob valgrind (Ctrl+C para sair)
+make test-unit-mouse
+make helgrind      # valgrind --tool=helgrind nos dois testes unitários
+make valgrind      # daemon vbuf em foreground sob valgrind (Ctrl+C para sair)
+make valgrind-mouse
 make check         # cppcheck em src/ e tests/
 ```
 
@@ -134,7 +155,8 @@ ls -l /dev/vbuf
 
 A suite foi executada em 18/11/2026 no WSL2 (Ubuntu 26.04, kernel 6.18, libfuse 3.18.2,
 gcc 15.2) — ver `docs/validacao_wsl.md`. Resultado: build com `-Werror` sem warnings,
-37 verificações unitárias, 53 casos de integração, Helgrind e Valgrind sem erros.
+37 verificações unitárias do vbuf e 48 do mouse, 53 casos de integração do vbuf e 24 do
+mouse, Helgrind e Valgrind sem erros.
 
 - [x] `make` sem warnings (`-Wall -Wextra -Wpedantic -Wshadow`, inclusive com `-Werror`)
 - [x] `make test-unit` com todos os `[OK]`

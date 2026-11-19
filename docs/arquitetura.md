@@ -221,9 +221,23 @@ Helgrind. A suite `test_stress.sh` faz o mesmo com 50 processos reais contra `/d
 - Sem métricas de latência no daemon; a Sprint 4 adiciona medição por operação e exporta
   `docs/metricas.csv`.
 
-## 11. Referências internas
+## 11. Extensão: mouse simulado
+
+O mesmo modelo de daemon CUSE foi reutilizado para simular um driver de mouse
+(`/dev/vmouse`), que entrega `struct input_event` no formato evdev. A diferença central é
+que os eventos não vêm de hardware: uma thread geradora dentro do daemon sintetiza
+movimento e cliques, e uma fila circular de 256 eventos desacopla produção e consumo.
+ioctls controlam o gerador (ATIVO/PAUSADO), injetam movimento/clique e expõem posição e
+contadores.
+
+O CUSE não registra o dispositivo no subsistema de entrada do kernel, então não existe um
+`/dev/input/eventN` real; o contrato observável (formato e semântica de leitura) é o mesmo.
+Detalhes, protocolo e limitações em `docs/mouse.md`.
+
+## 12. Referências internas
 
 - `docs/especificacao.md` — contrato do dispositivo.
+- `docs/mouse.md` — extensão do mouse simulado.
 - `docs/testes.md` — matriz de testes e comandos de validação.
 - `docs/roteiro_demo.md` — roteiro de demonstração.
 - `docs/estudo_inicial.md` — fundamentação FUSE/CUSE.

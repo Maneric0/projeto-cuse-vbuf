@@ -47,6 +47,7 @@ bash scripts/setup_env.sh
 ```
 
 Esperado no final: uma linha `cuse ...` do `lsmod`, `/dev/cuse` existindo e versão `3.10.x`.
+O script também instala regras udev que deixam `/dev/vbuf` e `/dev/vmouse` com modo `0666`.
 Tire um print disso: é evidência da Sprint 1.
 
 ## 5. Primeiro teste
