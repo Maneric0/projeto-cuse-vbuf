@@ -6,7 +6,8 @@ kernel, usando CUSE (libfuse3):
 - **`/dev/vbuf`**: buffer de 4096 bytes com `read`/`write`/`ioctl`, máquina de estados
   (OFFLINE / ONLINE / SUSPENSO) e estatísticas;
 - **`/dev/vmouse`**: mouse simulado que entrega eventos no formato do Linux
-  (`struct input_event`), com movimento automático, cliques e ioctls de controle.
+  (`struct input_event`), com movimento automático, cliques e ioctls de controle; pode
+  também mover o ponteiro real da tela (via `/dev/uinput`).
 
 O módulo `cuse.ko` do kernel recebe cada syscall feita no `/dev` e a repassa ao daemon
 correspondente, que mantém o estado do dispositivo e responde.
@@ -116,6 +117,9 @@ cat /dev/vbuf                 # erro esperado: Resource temporarily unavailable
 ./mouse_client inject 30 -20 1    # move (+30, -20) e pressiona o botão
 ./mouse_client dump 4         # eventos lidos: REL_X, REL_Y, BTN_LEFT, SYN_REPORT
 ./mouse_client resume
+./mouse_client real 1         # ponteiro real: os eventos também movem o mouse da tela
+./mouse_client inject 200 0   # o ponteiro da tela anda 200 px para a direita
+./mouse_client real 0
 ```
 
 ### 7. Rodar os testes automatizados
@@ -138,7 +142,8 @@ make painel
 ```
 
 Abre uma janela que mostra o estado dos dois drivers em tempo real e permite mudar o modo,
-escrever/ler o buffer, controlar o mouse e iniciar/parar os daemons. O terminal precisa
+escrever/ler o buffer, controlar o mouse (inclusive o ponteiro real) e iniciar/parar os
+daemons. O terminal precisa
 ter sido aberto dentro da área de trabalho da VM, não por SSH. Detalhes em
 [`docs/painel.md`](docs/painel.md).
 
@@ -218,7 +223,8 @@ As mesmas opções valem para o `./vmouse`. O encerramento ocorre por `Ctrl+C`, 
 
 ```
 src/        daemons: vbuf (main.c, operations.c, device.c), vmouse (mouse_main.c,
-            mouse_ops.c, mouse.c) e código comum (controle.c, log.c, headers de ioctl)
+            mouse_ops.c, mouse.c, ponteiro.c) e código comum (controle.c, log.c,
+            headers de ioctl)
 tests/      clientes C, testes unitários e suítes de integração (test_*.sh)
 ui/         painel gráfico (painel.py)
 scripts/    preparação do ambiente, start/stop dos daemons e execução dos testes

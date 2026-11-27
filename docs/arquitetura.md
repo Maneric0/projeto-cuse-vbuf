@@ -45,10 +45,11 @@ Consequências dessa divisão:
 | Arquivo | Responsabilidade |
 |---|---|
 | `src/main.c` | Lê as opções, registra `DEVNAME=vbuf` em `struct cuse_info` e entra no loop CUSE (`cuse_lowlevel_main`). |
-| `src/operations.c` | Callbacks `vbuf_init/open/read/write/release/ioctl/destroy`. Só traduz protocolo ↔ dispositivo; o único estado próprio é o cursor em `fi->fh`. |
+| `src/operations.c` | Callbacks `vbuf_init/open/read/write/release/ioctl/destroy`. Só traduz protocolo ↔ dispositivo; o único estado próprio são as sessões abertas (cursor de cada `open`, em `fi->fh`), liberadas no `release` ou, se o daemon encerrar antes, no `destroy`. |
 | `src/device.[ch]` | Fonte única de verdade do vbuf: buffer, tamanho, modo, estatísticas e mutex. Toda validação acontece aqui. |
 | `src/ioctl_cmds.h` | Contrato público do vbuf (`VBUF_*`, `struct vbuf_stats`), compartilhado com o cliente. |
 | `src/mouse_main.c`, `mouse_ops.c`, `mouse.[ch]`, `mouse_ioctl.h` | Mesma divisão para o vmouse (ver `mouse.md`). |
+| `src/ponteiro.[ch]` | Ponteiro real: repassa os eventos do vmouse ao `/dev/uinput` (`mouse.md`, seção 5). |
 | `src/controle.[ch]`, `daemon_info.h` | Ciclo de vida comum aos dois daemons: opção `-t`, alarme, `SHUTDOWN` e `GET_INFO` (seção 9). |
 | `src/log.[ch]` | Log em níveis com timestamp em stderr (`VBUF_LOG`, `-d`). |
 | `tests/client.c`, `tests/mouse_client.c` | Clientes de linha de comando. |
@@ -198,7 +199,8 @@ main()
   de sinal). O tratador instalado pelo libfuse encerra o loop como num Ctrl+C, então a
   limpeza é sempre a mesma.
 - **`SHUTDOWN` responde antes de encerrar**, para o cliente receber sucesso. Só o root e
-  o dono (o `SUDO_UID` de quem iniciou) podem pedir; os demais recebem `EPERM`.
+  o dono (o `SUDO_UID` de quem iniciou) podem pedir; os demais recebem `EPERM`. A mesma
+  regra (`controle_autorizar`) vale para ligar o ponteiro real do vmouse.
 
 ## 10. Decisões e justificativas
 

@@ -3,9 +3,9 @@
 **Objetivo original:** consolidar a aplicação, coletar métricas de latência, exportar
 diagramas, escrever o relatório e preparar a apresentação.
 
-**Status:** parcial. Mouse simulado, painel gráfico, encerramento controlado, validação
-na VM oficial, métricas de latência, carga e trace entregues; teste do painel na VM,
-diagramas, relatório e slides pendentes.
+**Status:** parcial. Mouse simulado (com ponteiro real), painel gráfico, encerramento
+controlado, validação na VM oficial, métricas de latência, carga e trace entregues; teste
+do painel novo na VM, diagramas, relatório e slides pendentes.
 
 ## Entregue
 
@@ -23,12 +23,16 @@ diagramas, relatório e slides pendentes.
 | Latência por operação (Tarefa 4.1): `make bench` | `tests/bench.c`, `docs/metricas.csv`, `docs/validacao_vm.md` |
 | Carga com 50 clientes: CPU e memória do daemon (Tarefa 4.3) | `docs/stress_report.md` |
 | `strace` do cliente | `docs/traces/strace_client.txt` |
+| Correção: vazamento de 8 bytes encontrado pelo Valgrind na VM (cursor do cliente que pede `SHUTDOWN`) | `src/operations.c` |
+| Ponteiro real: os eventos do vmouse também movem o mouse da tela (`VMOUSE_SET_REAL`, `/dev/uinput`) | `src/ponteiro.[ch]`, `src/mouse.c`, `docs/mouse.md` |
+| Painel simplificado: um quadro por driver, erros junto da ação, conteúdo do buffer atualizado sozinho | `ui/painel.py`, `docs/painel.md` |
 
 ## Pendente
 
 - [x] executar na VM oficial (Ubuntu 22.04 / libfuse 3.10.5): `make`, `make test`,
       `make test-encerramento`, `make helgrind` (27/11/2026, `docs/validacao_vm.md`);
-- [ ] testar o painel na VM (precisa da área de trabalho);
+- [x] `make valgrind` na VM (0 erros depois da correção do vazamento);
+- [ ] testar o painel novo e o ponteiro real na VM (precisa da área de trabalho);
 - [x] medir latência por operação (vbuf e mouse) e gerar `docs/metricas.csv`;
 - [x] medir CPU e memória do daemon com 50 clientes (`docs/stress_report.md`);
 - [x] capturar `strace` do cliente em `docs/traces/strace_client.txt`;
@@ -45,6 +49,11 @@ diagramas, relatório e slides pendentes.
   mais que histórico completo.
 - Bug encontrado na revisão: threads criadas antes do `fuse_daemonize` não sobrevivem ao
   `fork`. Bom exemplo de interação entre processo, threads e daemonização.
+- Bug encontrado pelo Valgrind na VM: o cliente que pede `SHUTDOWN` nunca recebe o
+  `release`, porque o daemon encerra antes; o cursor dele vazava. A correção guarda as
+  sessões abertas e libera as que sobraram no `destroy`.
+- O CUSE não alcança o subsistema de entrada; o `/dev/uinput` faz essa ponte sem módulo
+  de kernel, e o `/dev/vmouse` continua sendo o driver.
 - Na VM, cada operação no `/dev/vbuf` tem mediana de 2,7–3,3 µs, contra 0,1–0,2 µs em
   `/dev/null` e `/dev/zero` (14 a 35 vezes mais): é o custo da ida e volta
   kernel → daemon → kernel (`docs/validacao_vm.md`).

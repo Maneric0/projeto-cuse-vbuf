@@ -31,8 +31,9 @@ controlado, painel e correções do mouse) que não tinham sido executadas no WS
 | Latência | `make bench` | 20 casos × 10000 amostras em `docs/metricas.csv` |
 | Carga | `bash scripts/carga.sh` (50 clientes simultâneos) | `docs/stress_report.md` |
 
-Não executados nesta rodada: `make valgrind` (interativo, exige Ctrl+C) e o painel
-gráfico (a sessão foi feita sem área de trabalho).
+Não executados nesta rodada: `make valgrind` (interativo) e o painel gráfico (a sessão
+foi feita sem área de trabalho). O `make valgrind` foi executado depois, à mão (seção
+"Valgrind").
 
 ## Evidências
 
@@ -120,6 +121,29 @@ write(1, "modo:          ONLINE\ntamanho:  "..., 155) = 155
 
 O `ioctl` aparece decodificado como `_IOC(_IOC_READ, 0x56, 0x2, 0x48)`: magic `'V'`
 (0x56), comando 2 e 72 bytes (`sizeof(struct vbuf_stats)`), ou seja, `VBUF_GET_STATS`.
+
+## Valgrind
+
+`make valgrind` num terminal; no outro, `echo oi > /dev/vbuf`, `cat /dev/vbuf`,
+`./client stats` e `./client shutdown`. Primeira execução:
+
+```
+==2819== HEAP SUMMARY:
+==2819==     in use at exit: 8 bytes in 1 blocks
+==2819==   total heap usage: 45 allocs, 44 frees, 2,119,145 bytes allocated
+==2819==
+==2819== 8 bytes in 1 blocks are definitely lost in loss record 1 of 1
+==2819==    at 0x484DA83: calloc (in /usr/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2819==    by 0x109E12: vbuf_open (operations.c:42)
+...
+==2819== ERROR SUMMARY: 1 errors from 1 contexts (suppressed: 0 from 0)
+```
+
+O bloco perdido é o cursor de leitura alocado no `open` do próprio `./client shutdown`:
+o daemon responde ao ioctl e encerra, e o `release` desse descritor nunca chega. Na
+validação do WSL2 isso não aparecia porque o daemon era encerrado com Ctrl+C, sem cliente
+aberto. A correção (`src/operations.c`) mantém as sessões abertas numa lista e o callback
+`destroy` libera as que sobraram. Repetindo o mesmo roteiro: `ERROR SUMMARY: 0 errors`.
 
 ## Latência por operação (Tarefa 4.1)
 

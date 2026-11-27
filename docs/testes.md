@@ -131,6 +131,9 @@ Cada script retorna 0 se todos os casos passaram e imprime `[OK]`/`[FALHA]` por 
 | M14 | unitário: consistência | `gerados = lidos + fila + descartados` |
 | M15 | unitário: thread geradora | start/pause/resume/stop sem gerar após parar |
 | M16 | unitário: `INT_MAX`/`INT_MIN` | sem overflow; eventos com o deslocamento real (399, -300) |
+| M17 | `real 2` | `EINVAL` |
+| M18 | `real 1`, `inject 5 0`, `real 0` (com `/dev/uinput`) | gerador pausado, `vmouse (CUSE)` aparece em `/proc/bus/input/devices` e some ao desligar; o `read` continua recebendo os eventos |
+| M19 | unitário: espelho | recebe `REL_X`, `REL_Y`, `BTN_LEFT` e `SYN` de cada movimento; nada é enviado depois de desligar |
 
 ### 3.8 Ciclo de vida (`scripts/test_encerramento.sh`, daemons parados)
 
@@ -174,13 +177,17 @@ incluindo M12); `make test-encerramento` com 14 casos (T1–T5); `make helgrind`
 (`make bench`) e carga com 50 clientes também foram medidas. Detalhes em
 `docs/validacao_vm.md` e `docs/stress_report.md`.
 
-Não executados na VM: `make valgrind` (interativo) e o painel (sem área de trabalho na
-sessão).
+**27/11/2026, VM, `make valgrind`:** a primeira execução, encerrada com `./client shutdown`,
+mostrou 8 bytes perdidos: o cursor de leitura do próprio cliente que pediu o `SHUTDOWN`,
+cujo `release` nunca chega porque o daemon encerra antes. Corrigido em `src/operations.c`
+(as sessões abertas ficam numa lista e o `destroy` libera as que sobraram); a repetição
+terminou com `ERROR SUMMARY: 0 errors`.
 
 - [x] build sem warnings, unitários, integração, Helgrind e Valgrind (WSL2)
 - [x] repetir na VM oficial (Ubuntu 22.04), incluindo `make test-encerramento`
 - [x] `strace`, `ls -l /dev/vbuf` e `lsmod | grep cuse` para o relatório
-- [ ] `make valgrind` e painel na VM
+- [x] `make valgrind` na VM
+- [ ] painel novo e ponteiro real (M18) na VM
 
 ## 6. Limitações conhecidas dos testes
 
@@ -189,5 +196,7 @@ sessão).
   isso os testes comparam diferenças, não valores absolutos.
 - Outro leitor do `/dev/vmouse` (por exemplo, o painel com "ler eventos" ligado) consome a
   fila e faz o teste do mouse falhar.
+- M18 só roda com `/dev/uinput` e quando quem executa é o dono do daemon ou root; caso
+  contrário aparece como `[PULADO]`.
 - `dd` pode reportar erro parcial; os testes verificam a mensagem `No space left on
   device` e o estado final do buffer.

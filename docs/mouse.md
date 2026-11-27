@@ -31,13 +31,14 @@ O resultado é que uma aplicação lê `struct input_event` exatamente como leri
 ### Por que não criar um `/dev/input/eventN` de verdade?
 
 Porque `/dev/input/eventN` é criado pelo **subsistema de entrada do kernel**, e o CUSE
-cria dispositivos de caractere genéricos — ele não se registra como `input_dev`. Para
-aparecer em `/dev/input`, seria necessário um módulo de kernel (ou usar `uinput`, que é
-outro driver de kernel). Isso fugiria do escopo de "driver em espaço de usuário" e traria
-de volta a necessidade de compilar módulos para o kernel exato da VM.
+cria dispositivos de caractere genéricos — ele não se registra como `input_dev`. O
+ambiente gráfico (libinput/X11/Wayland) só lê `/dev/input/eventN`, então os eventos do
+`/dev/vmouse` sozinhos não movem o ponteiro da tela.
 
-A simulação mantém o contrato observável (o formato dos eventos e a semântica de
-leitura), que é o que importa para demonstrar o caminho syscall → driver → aplicação.
+O driver continua sendo o `/dev/vmouse` (CUSE). Para que os mesmos eventos também movam o
+ponteiro real, o daemon pode repassá-los ao `/dev/uinput`, a interface que o próprio
+kernel oferece para criar dispositivos de entrada a partir do espaço de usuário (seção 5).
+Assim não é preciso escrever nem compilar módulo de kernel.
 
 ## 2. Arquitetura
 
@@ -114,13 +115,44 @@ Um clique gera `EV_KEY BTN_LEFT 1` (ou 0) seguido de `EV_SYN`. O `SYN_REPORT` de
 | `VMOUSE_INJECT` | entrada | `struct vmouse_evento` (16 bytes) | injeta `dx`, `dy` e botão |
 | `VMOUSE_SHUTDOWN` | — | — | encerra o daemon (ver `especificacao.md`, seção 3) |
 | `VMOUSE_GET_INFO` | saída | `struct vdaemon_info` (24 bytes) | pid, tempo ativo e tempo restante |
+| `VMOUSE_SET_REAL` | entrada | `int` (0/1) | liga/desliga o ponteiro real (seção 5); só root ou o dono do daemon (`EPERM`) |
 | outro | — | — | `ENOTTY` |
+
+O campo `ponteiro_real` de `struct vmouse_estado` vale 1 enquanto o ponteiro real está
+ligado.
 
 `VMOUSE_INJECT` é o equivalente ao "hardware" enviando um movimento: o daemon aplica o
 deslocamento, limita à área 800×600 e enfileira os eventos correspondentes. A soma é
 feita em 64 bits, então valores extremos (`INT_MAX`) apenas levam o ponteiro à borda.
 
-## 5. Como rodar
+## 5. Ponteiro real (`/dev/uinput`)
+
+```bash
+./mouse_client real 1            # cria o mouse "vmouse (CUSE)" no kernel e pausa o gerador
+./mouse_client inject 200 0      # o ponteiro da tela anda 200 px para a direita
+./mouse_client inject 0 0 1      # pressiona o botão esquerdo na posição atual
+./mouse_client inject 0 0 0      # solta
+./mouse_client real 0            # remove o mouse do kernel
+```
+
+Com o ponteiro real ligado, cada movimento produzido (pela thread geradora ou por
+`VMOUSE_INJECT`) vai para dois lugares: a fila do `/dev/vmouse`, como antes, e o
+`/dev/uinput`. Para o `/dev/uinput` o daemon escreve as mesmas `struct input_event`, e o
+kernel as entrega ao ambiente gráfico como se viessem de um mouse USB
+(`src/ponteiro.c`).
+
+- O envio acontece **fora do mutex** do mouse: os eventos de cada movimento são copiados
+  sob o lock e enviados depois do unlock, no mesmo padrão lock → copiar → unlock → responder.
+- Ao ligar, o gerador é **pausado**; com ele ativo, o ponteiro real andaria e clicaria
+  sozinho a cada 2 s. `./mouse_client resume` volta a movê-lo de propósito.
+- Só root e o dono do daemon podem ligar, porque qualquer usuário com acesso ao
+  `/dev/vmouse` poderia controlar o mouse da sessão gráfica.
+- O `/dev/uinput` precisa existir (`sudo modprobe uinput`; o `make start` já tenta
+  carregar o módulo). Sem ele, `real 1` falha com `No such file or directory`.
+- Os deslocamentos continuam limitados à área 800×600 do driver: perto da borda dessa
+  área, o ponteiro real anda menos que o pedido.
+
+## 6. Como rodar
 
 Como root, na pasta do projeto (passo a passo completo no `README.md`):
 
@@ -139,25 +171,25 @@ make stop
 Os testes de integração do mouse são pulados quando `/dev/vmouse` não existe, para que
 `make test` funcione também só com o `vbuf`.
 
-## 6. Testes
+## 7. Testes
 
 | Camada | Arquivo | Cobre |
 |---|---|---|
-| Unitário | `tests/mouse_unit.c` | fila, injeção, botões, limites (inclusive `INT_MAX`/`INT_MIN`), overflow, modo, thread geradora, consistência dos contadores |
-| Integração | `tests/test_mouse.sh` | estado, injeção, leitura de eventos, pausa/retomada, reset, ioctls inválidos |
+| Unitário | `tests/mouse_unit.c` | fila, injeção, botões, limites (inclusive `INT_MAX`/`INT_MIN`), overflow, modo, espelho do ponteiro real, thread geradora, consistência dos contadores |
+| Integração | `tests/test_mouse.sh` | estado, injeção, leitura de eventos, pausa/retomada, reset, ioctls inválidos e ponteiro real (pulado sem `/dev/uinput`) |
 | Ciclo de vida | `scripts/test_encerramento.sh` | gerador ativo com o daemon em segundo plano, `SHUTDOWN` |
 | Concorrência | `make helgrind` | corrida entre gerador, leitura e ioctls |
 
-## 7. Limitações
+## 8. Limitações
 
 - Sem `poll`/`select`; leitura é não bloqueante com `EAGAIN`.
 - Área fixa 800×600 e apenas o botão esquerdo.
 - Quando a fila enche, o evento mais antigo é descartado sem aviso; o evdev real emite
   `SYN_DROPPED` para o leitor saber que perdeu parte de um pacote.
 - Um dispositivo por daemon.
-- Não integra com X11/libinput (exigiria `uinput` ou módulo de kernel).
+- O ponteiro real depende do `/dev/uinput`; sem ele, os eventos ficam só no `/dev/vmouse`.
 
-## 8. O que o recurso demonstra na disciplina
+## 9. O que o recurso demonstra na disciplina
 
 - o caminho completo de uma syscall `read()` até um driver em espaço de usuário;
 - a diferença entre driver de kernel e driver CUSE, inclusive no formato dos dados;
@@ -165,4 +197,6 @@ Os testes de integração do mouse são pulados quando `/dev/vmouse` não existe
 - buffer circular com política de descarte;
 - ioctl como interface de controle do dispositivo;
 - máquina de estados (ATIVO/PAUSADO) e reset;
-- separação entre "hardware simulado" (daemon) e "aplicação" (cliente).
+- separação entre "hardware simulado" (daemon) e "aplicação" (cliente);
+- a diferença entre um dispositivo de caractere genérico (CUSE) e o subsistema de entrada
+  (`/dev/uinput`, `/dev/input/eventN`).

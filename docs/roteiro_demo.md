@@ -80,8 +80,21 @@ Comentar: aparecem o `openat` do `/dev/vbuf` e o `ioctl` com o código `0x804856
 ```
 
 Comentar: o CUSE não cria `/dev/input/eventN` (isso é do subsistema de entrada do kernel);
-o que se simula é o formato evdev (`struct input_event`, 24 bytes) e o caminho
-syscall → driver.
+o `/dev/vmouse` entrega o formato evdev (`struct input_event`, 24 bytes) a quem o lê.
+
+Ponteiro real (o mouse da tela anda):
+
+```bash
+# Terminal 2
+./mouse_client real 1           # gerador pausado; mouse "vmouse (CUSE)" criado no kernel
+./mouse_client inject 200 0     # o ponteiro da tela anda 200 px para a direita
+./mouse_client inject 0 -150    # e 150 px para cima
+./mouse_client real 0
+```
+
+Comentar: o driver continua sendo o `/dev/vmouse`; o daemon repassa os mesmos eventos ao
+`/dev/uinput`, a porta que o kernel oferece para criar dispositivos de entrada a partir do
+espaço de usuário. Sem módulo de kernel.
 
 ## 4. Painel gráfico (2 min)
 
@@ -92,25 +105,25 @@ make painel                     # o terminal fica preso até fechar a janela
 
 Na janela, nesta ordem:
 
-1. Marcar **atualizar ao vivo**. Os dois daemons aparecem rodando e o `/dev/cuse` presente.
-2. **vbuf, diagrama de estados:** clicar em SUSPENSO, depois OFFLINE e tentar SUSPENSO de
-   novo. O log do rodapé mostra o erro da transição proibida. Voltar para ONLINE. As
-   trocas também aparecem no Terminal 1.
-3. **vbuf, write/read:** digitar um texto, **write**, depois **read (cat)**. A ocupação e o
-   gráfico mudam. **RESET** zera o buffer.
-4. **vmouse, tela:** o ponteiro anda sozinho. Clique esquerdo move; clique direito move e
-   clica. Os eventos lidos aparecem na lista ao lado.
-5. **Fila cheia:** desmarcar **ler eventos**. A fila sobe até 256 e o contador de
-   descartados cresce (o driver descarta o evento mais antigo). Marcar de novo esvazia a
-   fila.
-6. **Pausar e injetar:** **Pausar**, preencher dx/dy, marcar **com clique** e clicar em
-   **VMOUSE_INJECT**.
-7. **Parar e Iniciar:** **Parar** no vbuf envia o ioctl SHUTDOWN; o status vira "parado" e
-   o Terminal 1 mostra o daemon encerrando. **Iniciar** sobe de novo (com tempo 0 o painel
-   pede confirmação).
+1. **vbuf, write:** digitar um texto e clicar em **write**. O texto aparece em
+   "Conteúdo do buffer", e a mensagem verde confirma os bytes gravados.
+2. **Estados:** clicar em SUSPENSO e tentar **write** de novo: a mensagem vermelha mostra o
+   `EAGAIN`. Clicar em OFFLINE e depois em SUSPENSO: a transição proibida dá `EPERM`. Voltar
+   para ONLINE. As trocas também aparecem no log do Terminal 1.
+3. **vmouse, tela:** o ponteiro anda sozinho. Clicar num ponto da tela leva o ponteiro até
+   lá; os eventos lidos aparecem na lista.
+4. **Fila cheia:** desmarcar **ler eventos**. A fila sobe até 256 e "descartados" cresce (o
+   driver descarta o evento mais antigo). Marcar de novo esvazia a fila.
+5. **Ponteiro real:** marcar **Mover o ponteiro real** (o gerador pausa), preencher dx/dy e
+   clicar em **Injetar**: o ponteiro do sistema se move. Desmarcar.
+6. **Parar e Iniciar:** **Parar** no vbuf envia o ioctl SHUTDOWN; o status vira "parado" e
+   o Terminal 1 mostra o daemon encerrando. **Iniciar** sobe de novo.
 
 Fechar o painel. Se perguntar sobre daemons iniciados por ele, responder **Não** para
 deixar rodando.
+
+Extra: com o painel aberto, um `echo "do terminal" > /dev/vbuf` num terceiro terminal
+aparece sozinho no "Conteúdo do buffer".
 
 ## 5. Testes e encerramento (1 min)
 
