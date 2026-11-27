@@ -251,12 +251,32 @@ static int cmd_invalido(void)
     return executar_ioctl(_IO(VMOUSE_IOCTL_MAGIC, 99), NULL, "ioctl invalido");
 }
 
+static int cmd_info(void)
+{
+    struct vdaemon_info info;
+
+    if (executar_ioctl(VMOUSE_GET_INFO, &info, "VMOUSE_GET_INFO"))
+        return 1;
+    printf("pid=%d dono_uid=%u ativo_ha=%llu tempo_limite=%u tempo_restante=%u\n",
+           (int)info.pid, (unsigned)info.dono_uid, (unsigned long long)info.ativo_ha,
+           (unsigned)info.tempo_limite, (unsigned)info.tempo_restante);
+    return 0;
+}
+
+static int cmd_shutdown(void)
+{
+    if (executar_ioctl(VMOUSE_SHUTDOWN, NULL, "VMOUSE_SHUTDOWN"))
+        return 1;
+    printf("daemon encerrando\n");
+    return 0;
+}
+
 static int uso(void)
 {
     fprintf(stderr,
             "uso: mouse_client [view [segundos] | state | pause | resume |\n"
             "                   mode <0|1> | reset | inject <dx> <dy> [botao] |\n"
-            "                   dump [n] | invalido]\n");
+            "                   dump [n] | info | shutdown | invalido]\n");
     return 2;
 }
 
@@ -295,6 +315,8 @@ int main(int argc, char *argv[])
         int n = argc > 2 ? atoi(argv[2]) : 20;
         return cmd_dump(n);
     }
+    if (strcmp(cmd, "info") == 0) return cmd_info();
+    if (strcmp(cmd, "shutdown") == 0) return cmd_shutdown();
     if (strcmp(cmd, "invalido") == 0) return cmd_invalido();
     return uso();
 }

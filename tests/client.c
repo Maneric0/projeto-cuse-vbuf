@@ -133,6 +133,25 @@ static int cmd_invalido(void)
     return executar_ioctl(_IO(VBUF_IOCTL_MAGIC, 99), NULL, "ioctl invalido");
 }
 
+static int cmd_info(void)
+{
+    struct vdaemon_info info;
+    if (executar_ioctl(VBUF_GET_INFO, &info, "VBUF_GET_INFO"))
+        return 1;
+    printf("pid=%d dono_uid=%u ativo_ha=%llu tempo_limite=%u tempo_restante=%u\n",
+           (int)info.pid, (unsigned)info.dono_uid, (unsigned long long)info.ativo_ha,
+           (unsigned)info.tempo_limite, (unsigned)info.tempo_restante);
+    return 0;
+}
+
+static int cmd_shutdown(void)
+{
+    if (executar_ioctl(VBUF_SHUTDOWN, NULL, "VBUF_SHUTDOWN"))
+        return 1;
+    printf("daemon encerrando\n");
+    return 0;
+}
+
 static void ler_linha(const char *rotulo, char *destino, size_t tamanho)
 {
     printf("%s", rotulo);
@@ -175,7 +194,8 @@ static int menu(void)
 static int uso(void)
 {
     fprintf(stderr, "uso: client [write <texto> | read | stats | reset | mode <0|1|2> |"
-                    " getmode | size | invalido]\n(sem argumentos abre o menu interativo;"
+                    " getmode | size | info | shutdown | invalido]\n"
+                    "(sem argumentos abre o menu interativo;"
                     " VBUF_DEV troca o dispositivo)\n");
     return 2;
 }
@@ -195,6 +215,8 @@ int main(int argc, char *argv[])
     if (strcmp(cmd, "mode") == 0 && argc == 3) return cmd_set_mode(atoi(argv[2]));
     if (strcmp(cmd, "getmode") == 0) return cmd_get_mode();
     if (strcmp(cmd, "size") == 0) return cmd_size();
+    if (strcmp(cmd, "info") == 0) return cmd_info();
+    if (strcmp(cmd, "shutdown") == 0) return cmd_shutdown();
     if (strcmp(cmd, "invalido") == 0) return cmd_invalido();
     return uso();
 }

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "controle.h"
 #include "device.h"
 #include "log.h"
 #include "operations.h"
@@ -26,6 +27,8 @@ int main(int argc, char *argv[])
     int ret;
 
     ajustar_nivel_de_log(argc, argv);
+    if (controle_configurar(&argc, argv) != 0)
+        return 2;
 
     memset(&ci, 0, sizeof(ci));
     ci.dev_info_argc = 1;

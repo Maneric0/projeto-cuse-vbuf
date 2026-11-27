@@ -82,8 +82,10 @@ static void enfileirar_locked(uint16_t tipo, uint16_t codigo, int32_t valor)
 
 static int mover_locked(int dx, int dy)
 {
-    int novo_x = g_mouse.x + dx;
-    int novo_y = g_mouse.y + dy;
+    /* Soma em long long: dx/dy vem do usuario (VMOUSE_INJECT) e podem estar
+     * perto de INT_MAX/INT_MIN, o que estouraria um int. */
+    long long novo_x = (long long)g_mouse.x + dx;
+    long long novo_y = (long long)g_mouse.y + dy;
     int real_dx;
     int real_dy;
 
@@ -96,16 +98,16 @@ static int mover_locked(int dx, int dy)
     if (novo_y >= VMOUSE_ALTURA)
         novo_y = VMOUSE_ALTURA - 1;
 
-    real_dx = novo_x - g_mouse.x;
-    real_dy = novo_y - g_mouse.y;
+    real_dx = (int)novo_x - g_mouse.x;
+    real_dy = (int)novo_y - g_mouse.y;
 
     if (real_dx != 0)
         enfileirar_locked(EV_REL, REL_X, real_dx);
     if (real_dy != 0)
         enfileirar_locked(EV_REL, REL_Y, real_dy);
 
-    g_mouse.x = novo_x;
-    g_mouse.y = novo_y;
+    g_mouse.x = (int)novo_x;
+    g_mouse.y = (int)novo_y;
     return real_dx != 0 || real_dy != 0;
 }
 

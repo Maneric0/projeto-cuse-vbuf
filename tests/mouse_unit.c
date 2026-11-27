@@ -1,6 +1,7 @@
 #include "mouse.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <stdio.h>
 #include <string.h>
@@ -115,6 +116,18 @@ int main(void)
     verifica(bytes == 2 * (ssize_t)sizeof(eventos[0]), "REL_X + SYN");
     verifica(eventos[0].code == REL_X && eventos[0].value == -(VMOUSE_LARGURA / 2),
              "REL_X reporta somente o movimento real");
+
+    mouse_reset();
+    evento = pedido(INT_MAX, INT_MIN, 0);
+    verifica(mouse_injetar(&evento) == 0, "injeta dx=INT_MAX dy=INT_MIN");
+    mouse_get_state(&depois);
+    verifica(depois.x == VMOUSE_LARGURA - 1 && depois.y == 0,
+             "extremos limitados a borda, sem overflow");
+    bytes = mouse_ler(eventos, sizeof(eventos));
+    verifica(bytes == 3 * (ssize_t)sizeof(eventos[0]) &&
+                 eventos[0].value == VMOUSE_LARGURA - 1 - VMOUSE_LARGURA / 2 &&
+                 eventos[1].value == -(VMOUSE_ALTURA / 2),
+             "REL_X/REL_Y extremos reportam o movimento real");
 
     printf("== modos e validacao ==\n");
     verifica(mouse_set_mode(7) == -EINVAL, "modo 7 invalido");

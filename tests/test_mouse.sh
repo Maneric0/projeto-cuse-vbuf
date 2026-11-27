@@ -68,6 +68,11 @@ sleep 0.2
 estado=$("$CLIENT_MOUSE" state)
 espera_igual "pausado nao gera" "$(campo gerados)" "$pausado_antes"
 
+"$CLIENT_MOUSE" inject 2147483647 -2147483648 > /dev/null
+estado=$("$CLIENT_MOUSE" state)
+espera_igual "inject extremo limita x" "$(campo x)" "799"
+espera_igual "inject extremo limita y" "$(campo y)" "0"
+
 "$CLIENT_MOUSE" reset > /dev/null
 estado=$("$CLIENT_MOUSE" state)
 espera_igual "reset x" "$(campo x)" "400"

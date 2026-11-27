@@ -1,4 +1,5 @@
 #include "mouse_ops.h"
+#include "controle.h"
 #include "log.h"
 #include "mouse.h"
 
@@ -13,11 +14,23 @@ static void vmouse_init(void *userdata, struct fuse_conn_info *conn)
     (void)userdata;
     log_info("sessao CUSE iniciada (protocolo FUSE %u.%u)",
              conn->proto_major, conn->proto_minor);
+
+    /*
+     * A thread do gerador nasce aqui, e nao no main: sem -f, o
+     * cuse_lowlevel_main chama fuse_daemonize() (fork) depois de ler a linha
+     * de comando, e threads criadas antes do fork nao existem no processo
+     * filho, que e o que atende o /dev/vmouse.
+     */
+    if (mouse_start() != 0)
+        log_erro("falha ao criar a thread do gerador; "
+                 "somente VMOUSE_INJECT produzira eventos");
+    controle_iniciar();
 }
 
 static void vmouse_destroy(void *userdata)
 {
     (void)userdata;
+    mouse_stop();
     log_info("sessao CUSE encerrada");
 }
 
@@ -84,6 +97,10 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VMOUSE_RESET";
     case VMOUSE_INJECT:
         return "VMOUSE_INJECT";
+    case VMOUSE_SHUTDOWN:
+        return "VMOUSE_SHUTDOWN";
+    case VMOUSE_GET_INFO:
+        return "VMOUSE_GET_INFO";
     }
     return "desconhecido";
 }
@@ -169,6 +186,22 @@ static void vmouse_ioctl(fuse_req_t req, int cmd, void *arg,
     case VMOUSE_INJECT:
         responder_status(req, injetar(in_buf, in_bufsz));
         break;
+    case VMOUSE_GET_INFO: {
+        struct vdaemon_info info;
+        controle_info(&info);
+        responder_dados(req, &info, sizeof(info), out_bufsz);
+        break;
+    }
+    case VMOUSE_SHUTDOWN: {
+        int resultado = controle_autorizar_encerramento(req);
+        if (resultado < 0)
+            mouse_count_erro();
+        responder_status(req, resultado);
+        /* Depois da resposta, para o cliente receber o OK antes do fim. */
+        if (resultado == 0)
+            controle_encerrar();
+        break;
+    }
     default:
         mouse_count_erro();
         log_debug("ioctl desconhecido 0x%08x", comando);

@@ -1,4 +1,5 @@
 #include "operations.h"
+#include "controle.h"
 #include "device.h"
 #include "log.h"
 
@@ -27,6 +28,7 @@ static void vbuf_init(void *userdata, struct fuse_conn_info *conn)
     (void)userdata;
     log_info("sessao CUSE iniciada (protocolo FUSE %u.%u)",
              conn->proto_major, conn->proto_minor);
+    controle_iniciar();
 }
 
 static void vbuf_destroy(void *userdata)
@@ -104,6 +106,10 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VBUF_GET_MODE";
     case VBUF_GET_SIZE:
         return "VBUF_GET_SIZE";
+    case VBUF_SHUTDOWN:
+        return "VBUF_SHUTDOWN";
+    case VBUF_GET_INFO:
+        return "VBUF_GET_INFO";
     }
     return "desconhecido";
 }
@@ -182,6 +188,22 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
     case VBUF_GET_SIZE: {
         uint64_t tamanho = device_get_size();
         responder_dados(req, &tamanho, sizeof(tamanho), out_bufsz);
+        break;
+    }
+    case VBUF_GET_INFO: {
+        struct vdaemon_info info;
+        controle_info(&info);
+        responder_dados(req, &info, sizeof(info), out_bufsz);
+        break;
+    }
+    case VBUF_SHUTDOWN: {
+        int resultado = controle_autorizar_encerramento(req);
+        if (resultado < 0)
+            device_count_error();
+        responder_status(req, resultado);
+        /* Depois da resposta, para o cliente receber o OK antes do fim. */
+        if (resultado == 0)
+            controle_encerrar();
         break;
     }
     default:

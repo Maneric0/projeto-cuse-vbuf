@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 
+#include "daemon_info.h"
+
 #define VBUF_CAPACIDADE 4096
 #define VBUF_IOCTL_MAGIC 'V'
 
@@ -30,5 +32,7 @@ struct vbuf_stats {
 #define VBUF_SET_MODE  _IOW(VBUF_IOCTL_MAGIC, 3, int)
 #define VBUF_GET_MODE  _IOR(VBUF_IOCTL_MAGIC, 4, int)
 #define VBUF_GET_SIZE  _IOR(VBUF_IOCTL_MAGIC, 5, uint64_t)
+#define VBUF_SHUTDOWN  _IO(VBUF_IOCTL_MAGIC, 6)
+#define VBUF_GET_INFO  _IOR(VBUF_IOCTL_MAGIC, 7, struct vdaemon_info)
 
 #endif

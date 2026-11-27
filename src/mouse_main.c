@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "controle.h"
 #include "log.h"
 #include "mouse.h"
 #include "mouse_ops.h"
@@ -26,6 +27,8 @@ int main(int argc, char *argv[])
     int ret;
 
     ajustar_nivel_de_log(argc, argv);
+    if (controle_configurar(&argc, argv) != 0)
+        return 2;
 
     memset(&ci, 0, sizeof(ci));
     ci.dev_info_argc = 1;
@@ -35,12 +38,7 @@ int main(int argc, char *argv[])
         log_erro("falha ao inicializar o estado do mouse");
         return 1;
     }
-    if (mouse_start() != 0) {
-        log_erro("falha ao criar a thread do gerador");
-        mouse_destroy();
-        return 1;
-    }
-
+    /* O gerador e iniciado no callback init (ver mouse_ops.c), depois do fork. */
     log_info("registrando /dev/vmouse (area %dx%d, fila %d, periodo %d ms)",
              VMOUSE_LARGURA, VMOUSE_ALTURA, VMOUSE_FILA, VMOUSE_INTERVALO_MS);
 
@@ -51,7 +49,6 @@ int main(int argc, char *argv[])
     else
         log_info("daemon encerrado");
 
-    mouse_stop();
     mouse_destroy();
     return ret;
 }
