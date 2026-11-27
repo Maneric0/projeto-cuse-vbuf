@@ -1,0 +1,10 @@
+openat(AT_FDCWD, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3
+close(3)                                = 0
+openat(AT_FDCWD, "/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3
+read(3, "\177ELF\2\1\1\3\0\0\0\0\0\0\0\0\3\0>\0\1\0\0\0P\237\2\0\0\0\0\0"..., 832) = 832
+close(3)                                = 0
+openat(AT_FDCWD, "/dev/vbuf", O_RDWR)   = 3
+ioctl(3, _IOC(_IOC_READ, 0x56, 0x2, 0x48), 0x7ffc58d78460) = 0
+close(3)                                = 0
+write(1, "modo:          ONLINE\ntamanho:  "..., 155) = 155
++++ exited with 0 +++

@@ -165,13 +165,22 @@ ls -l /dev/vbuf /dev/vmouse
 37 verificações unitárias do vbuf e 48 do mouse, 53 casos de integração do vbuf e 24 do
 mouse, Helgrind e Valgrind sem erros. Detalhes em `docs/validacao_wsl.md`.
 
-**Alterações de 26/11/2026 ainda não executadas:** thread do mouse criada no `init`,
-limite de `inject`, opção `-t`, `SHUTDOWN`/`GET_INFO`, `make start/stop`, painel e os casos
-M12, M16 e T1–T5.
+**27/11/2026, VM oficial** (Ubuntu 22.04, kernel 5.15.0-25-generic, libfuse 3.10.5),
+já com as alterações de 26/11/2026 (thread do mouse no `init`, limite de `inject`, `-t`,
+`SHUTDOWN`/`GET_INFO`, `make start/stop`): build sem warnings; `make test` como usuário
+comum com 37 verificações unitárias e 79 casos de integração (53 do vbuf, 26 do mouse,
+incluindo M12); `make test-encerramento` com 14 casos (T1–T5); `make helgrind` sem erros
+(37 + 51 verificações, incluindo M16); `make check` com uma sugestão de estilo. Latência
+(`make bench`) e carga com 50 clientes também foram medidas. Detalhes em
+`docs/validacao_vm.md` e `docs/stress_report.md`.
+
+Não executados na VM: `make valgrind` (interativo) e o painel (sem área de trabalho na
+sessão).
 
 - [x] build sem warnings, unitários, integração, Helgrind e Valgrind (WSL2)
-- [ ] repetir tudo na VM oficial (Ubuntu 22.04), incluindo `make test-encerramento`
-- [ ] `strace`, `ls -l /dev/vbuf` e `lsmod | grep cuse` para o relatório
+- [x] repetir na VM oficial (Ubuntu 22.04), incluindo `make test-encerramento`
+- [x] `strace`, `ls -l /dev/vbuf` e `lsmod | grep cuse` para o relatório
+- [ ] `make valgrind` e painel na VM
 
 ## 6. Limitações conhecidas dos testes
 

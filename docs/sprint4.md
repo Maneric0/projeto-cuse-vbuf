@@ -3,8 +3,9 @@
 **Objetivo original:** consolidar a aplicação, coletar métricas de latência, exportar
 diagramas, escrever o relatório e preparar a apresentação.
 
-**Status:** parcial. Mouse simulado, painel gráfico e encerramento controlado entregues;
-métricas, diagramas, relatório e slides pendentes.
+**Status:** parcial. Mouse simulado, painel gráfico, encerramento controlado, validação
+na VM oficial, métricas de latência, carga e trace entregues; teste do painel na VM,
+diagramas, relatório e slides pendentes.
 
 ## Entregue
 
@@ -18,13 +19,19 @@ métricas, diagramas, relatório e slides pendentes.
 | Painel gráfico (Python + Tkinter) com modo simulado | `ui/painel.py`, `scripts/painel.sh`, `docs/painel.md` |
 | Teste do ciclo de vida dos daemons | `scripts/test_encerramento.sh` |
 | Documentação revisada; passo a passo de execução como root no README | `README.md`, `docs/` |
+| Validação na VM oficial (Ubuntu 22.04 / libfuse 3.10.5) | `docs/validacao_vm.md` |
+| Latência por operação (Tarefa 4.1): `make bench` | `tests/bench.c`, `docs/metricas.csv`, `docs/validacao_vm.md` |
+| Carga com 50 clientes: CPU e memória do daemon (Tarefa 4.3) | `docs/stress_report.md` |
+| `strace` do cliente | `docs/traces/strace_client.txt` |
 
 ## Pendente
 
-- [ ] executar na VM oficial (Ubuntu 22.04 / libfuse 3.10.5): `make`, `make test`,
-      `make test-encerramento`, `make helgrind` e o painel;
-- [ ] medir latência por operação (vbuf e mouse) e gerar `docs/metricas.csv`;
-- [ ] capturar `strace` do cliente em `docs/traces/strace_client.txt`;
+- [x] executar na VM oficial (Ubuntu 22.04 / libfuse 3.10.5): `make`, `make test`,
+      `make test-encerramento`, `make helgrind` (27/11/2026, `docs/validacao_vm.md`);
+- [ ] testar o painel na VM (precisa da área de trabalho);
+- [x] medir latência por operação (vbuf e mouse) e gerar `docs/metricas.csv`;
+- [x] medir CPU e memória do daemon com 50 clientes (`docs/stress_report.md`);
+- [x] capturar `strace` do cliente em `docs/traces/strace_client.txt`;
 - [ ] exportar diagramas em PNG (camadas, write, ioctl, estados, mouse, ciclo de vida);
 - [ ] escrever o relatório técnico (10–15 páginas) e os slides (15–20);
 - [ ] ensaiar a demonstração (`docs/roteiro_demo.md`).
@@ -38,3 +45,6 @@ métricas, diagramas, relatório e slides pendentes.
   mais que histórico completo.
 - Bug encontrado na revisão: threads criadas antes do `fuse_daemonize` não sobrevivem ao
   `fork`. Bom exemplo de interação entre processo, threads e daemonização.
+- Na VM, cada operação no `/dev/vbuf` tem mediana de 2,7–3,3 µs, contra 0,1–0,2 µs em
+  `/dev/null` e `/dev/zero` (14 a 35 vezes mais): é o custo da ida e volta
+  kernel → daemon → kernel (`docs/validacao_vm.md`).
