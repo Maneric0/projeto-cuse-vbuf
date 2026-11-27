@@ -3,7 +3,7 @@ set -e
 
 sudo apt update
 sudo apt install -y build-essential pkg-config libfuse3-dev fuse3 \
-                    git vim gdb strace valgrind cppcheck
+                    git vim gdb strace valgrind cppcheck python3 python3-tk
 
 sudo modprobe cuse
 grep -qx cuse /etc/modules || echo cuse | sudo tee -a /etc/modules > /dev/null

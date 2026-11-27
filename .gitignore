@@ -10,3 +10,5 @@ build/
 *.swp
 core
 vgcore.*
+__pycache__/
+*.pyc
