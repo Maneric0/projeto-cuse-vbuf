@@ -6,15 +6,16 @@ os dois drivers. É opcional: tudo o que ela faz também pode ser feito com `./c
 
 ## Como abrir
 
-Num terminal aberto **dentro da área de trabalho da VM**, como root, na pasta do projeto:
+Num terminal aberto **dentro da área de trabalho da VM**, na pasta do projeto:
 
 ```bash
+sudo make start      # se os daemons ainda não estiverem rodando
 make painel
 ```
 
-O `make painel` chama `scripts/painel.sh`, que recupera o acesso à tela (`DISPLAY`), apagado
-pelo `sudo su -`. Se os daemons não estiverem rodando, inicie-os pelo próprio painel (botão
-**Iniciar**) ou com `make start` antes.
+O `make painel` chama `scripts/painel.sh`, que também funciona depois de um `sudo su -`
+(recupera o acesso à tela, `DISPLAY`). Os daemons também podem ser iniciados pelo botão
+**Iniciar** do próprio painel.
 
 Pré-visualização sem daemons, em qualquer sistema com Python e Tkinter:
 
@@ -27,30 +28,45 @@ nenhum `/dev`.
 
 ## O que mostra e o que permite fazer
 
-| Área | Informações | Ações |
-|---|---|---|
-| Daemon (vbuf e vmouse) | rodando/parado, pid, tempo ativo, tempo restante (barra) | **Iniciar** com tempo máximo (padrão 600 s) e log debug; **Parar** (ioctl `SHUTDOWN`) |
-| Máquina de estados do vbuf | estado atual destacado; transição proibida indicada | clicar num estado envia `VBUF_SET_MODE` |
-| Buffer | ocupação (bytes e %) e conteúdo lido | `write` (com ou sem `\n`), `read` até o EOF, `RESET` |
-| Estatísticas do vbuf | opens, reads, writes, ioctls (e quantos foram do painel), erros, bytes; gráfico de operações por segundo | — |
-| Tela do mouse | ponteiro na área 800×600, rastro, botão pressionado em vermelho | clique esquerdo: mover até o ponto; clique direito: mover e clicar |
-| Estado do mouse | posição, botão, modo, gerados, lidos, descartados, ocupação da fila; gráfico de eventos por segundo | pausar/retomar, `RESET`, clique, `VMOUSE_INJECT` com dx/dy |
-| Eventos | cada `struct input_event` lido, decodificado (`EV_REL REL_X +4`) | ligar/desligar a leitura |
-| Log | saída dos daemons iniciados pelo painel e mensagens do painel | — |
+A janela (1000×680) tem um quadro para cada driver. O resultado de cada ação aparece no pé
+do quadro: em verde quando deu certo, em vermelho com a causa quando falhou (por exemplo,
+`write: o vbuf está SUSPENSO (EAGAIN)`).
 
-Erros aparecem no log com o código e a causa, por exemplo:
-`SET_MODE SUSPENSO: Operation not permitted (EPERM): não permitido (transição proibida...)`.
+**`/dev/vbuf`**
+
+| Área | O que faz |
+|---|---|
+| Daemon | rodando/parado e pid; **Iniciar** (encerra sozinho em 30 min, como o `make start`) e **Parar** (ioctl `SHUTDOWN`) |
+| Estado | OFFLINE / ONLINE / SUSPENSO; clicar num estado envia `VBUF_SET_MODE` |
+| Escrever | campo de texto + **write** (cada texto vai com `\n`, como o `echo`) |
+| Conteúdo do buffer | o que um `cat` leria e a ocupação em bytes; atualiza sozinho quando outro programa escreve (por exemplo, um `echo` no terminal) |
+| **read (cat)** / **RESET** | lê até o EOF / limpa o buffer |
+| Contadores | `opens`, `reads`, `writes` e `erros` do `VBUF_GET_STATS` |
+
+**`/dev/vmouse`**
+
+| Área | O que faz |
+|---|---|
+| Daemon | igual ao vbuf |
+| Tela | ponteiro na área 800×600 do driver e o rastro; clique: mover até o ponto; botão direito: mover e clicar |
+| **Pausar/Retomar** e **RESET** | gerador automático e reset do estado |
+| **Mover o ponteiro real** | liga o `VMOUSE_SET_REAL`: os mesmos eventos passam a mover o ponteiro do sistema (`mouse.md`, seção 5) |
+| **Injetar** | `VMOUSE_INJECT` com dx, dy e, opcionalmente, clique |
+| Fila | ocupação (de 256) e eventos descartados |
+| Eventos | cada `struct input_event` lido, decodificado (`EV_REL REL_X +4`); "ler eventos" liga/desliga a leitura |
 
 ## Comportamentos que vale saber
 
-- **O painel também é um cliente.** As consultas periódicas contam em `ioctl_count` do vbuf
-  (por isso o contador aparece como `N (M do painel)`) e a leitura de eventos disputa a fila
-  do mouse com outros leitores. Antes de rodar `make test` com o painel aberto, desmarque
-  **atualizar ao vivo**; senão o teste do mouse encontra a fila já consumida.
+- **O painel também é um cliente.** As consultas periódicas contam como ioctls no vbuf, e
+  a leitura de eventos disputa a fila do mouse com outros leitores. Feche o painel antes de
+  rodar `make test`; senão o teste do mouse encontra a fila já consumida.
 - **Leitura de eventos consome a fila.** Com "ler eventos" ligado, a fila do mouse fica
   quase vazia. Desligando, ela enche até 256 e os eventos mais antigos passam a ser
   descartados (o contador "descartados" sobe).
-- **Fechar o painel** com daemons que ele iniciou pergunta se deve encerrá-los. Se forem
-  mantidos, continuam valendo o tempo máximo e o log em `/tmp/painel-<daemon>.log`.
-- Fora do root, o painel inicia os daemons com `sudo` (pede a senha numa janela) e só
-  consegue pará-los se foi o mesmo usuário que os iniciou.
+- **Ponteiro real** exige que o painel rode com o mesmo usuário que iniciou os daemons (ou
+  root) e que exista `/dev/uinput` (`sudo modprobe uinput`). Ao ligar, o gerador é pausado
+  para o mouse não clicar sozinho na tela.
+- **Fechar o painel** com daemons que ele iniciou pergunta se deve encerrá-los. O log
+  desses daemons fica em `/tmp/painel-<daemon>.log`.
+- Fora do root, o painel inicia os daemons com `sudo` (pede a senha numa janela, se for
+  preciso).

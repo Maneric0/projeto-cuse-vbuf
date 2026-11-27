@@ -2,14 +2,13 @@
 """
 Painel grafico do vbuf e do vmouse (Python 3 + Tkinter).
 
-Mostra em tempo real o estado dos dois drivers CUSE, permite mudar o modo do
-vbuf, escrever/ler o buffer, controlar e injetar eventos no mouse, e iniciar
-ou parar os daemons, com tempo maximo de execucao para que nao fiquem rodando
-indefinidamente.
+Mostra o estado dos dois drivers CUSE, permite mudar o modo do vbuf, escrever e
+ler o buffer, controlar e injetar eventos no mouse (inclusive no ponteiro real
+da tela) e iniciar ou parar os daemons.
 
 Uso:
     python3 ui/painel.py              # dispositivos reais (/dev/vbuf, /dev/vmouse)
-    python3 ui/painel.py --simulado   # sem daemons: dados simulados (preview)
+    python3 ui/painel.py --simulado   # sem daemons: dados simulados
 
 A comunicacao com os drivers usa as mesmas syscalls dos clientes em C
 (open/read/write/ioctl/close). Os codigos de ioctl e os layouts das structs
@@ -67,7 +66,6 @@ def _iow(tipo, numero, tamanho):
 
 
 INT32 = struct.Struct("=i")
-U64 = struct.Struct("=Q")
 VBUF_STATS = struct.Struct("=8Qi4x")       # struct vbuf_stats, 72 bytes
 DAEMON_INFO = struct.Struct("=iIIIQ")      # struct vdaemon_info, 24 bytes
 VMOUSE_ESTADO = struct.Struct("=4i2I4Q")   # struct vmouse_estado, 56 bytes
@@ -78,22 +76,19 @@ VBUF_CAPACIDADE = 4096
 VBUF_RESET = _io("V", 1)
 VBUF_GET_STATS = _ior("V", 2, VBUF_STATS.size)
 VBUF_SET_MODE = _iow("V", 3, INT32.size)
-VBUF_GET_MODE = _ior("V", 4, INT32.size)
-VBUF_GET_SIZE = _ior("V", 5, U64.size)
 VBUF_SHUTDOWN = _io("V", 6)
 VBUF_GET_INFO = _ior("V", 7, DAEMON_INFO.size)
 
 VMOUSE_LARGURA, VMOUSE_ALTURA, VMOUSE_FILA = 800, 600, 256
 VMOUSE_GET_STATE = _ior("M", 1, VMOUSE_ESTADO.size)
 VMOUSE_SET_MODE = _iow("M", 2, INT32.size)
-VMOUSE_GET_MODE = _ior("M", 3, INT32.size)
 VMOUSE_RESET = _io("M", 4)
 VMOUSE_INJECT = _iow("M", 5, VMOUSE_EVENTO.size)
 VMOUSE_SHUTDOWN = _io("M", 6)
 VMOUSE_GET_INFO = _ior("M", 7, DAEMON_INFO.size)
+VMOUSE_SET_REAL = _iow("M", 8, INT32.size)
 
 MODOS_VBUF = ("OFFLINE", "ONLINE", "SUSPENSO")
-MODOS_MOUSE = ("PAUSADO", "ATIVO")
 
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
 BTN_LEFT = 272
@@ -106,14 +101,15 @@ NOMES_CODIGO = {
 }
 
 INT32_MIN, INT32_MAX = -(2 ** 31), 2 ** 31 - 1
+TEMPO_PADRAO = 1800  # o mesmo do make start: o daemon encerra sozinho em 30 min
 
 DICAS = {
-    errno.EACCES: "sem permissão no /dev: rode scripts/setup_env.sh (regra udev) ou sudo chmod 666",
+    errno.EACCES: "sem permissão no /dev: rode scripts/setup_env.sh (regra udev)",
     errno.ENOENT: "o dispositivo não existe: daemon parado",
-    errno.ENODEV: "dispositivo OFFLINE (ou daemon encerrado)",
-    errno.EAGAIN: "dispositivo SUSPENSO",
-    errno.ENOSPC: "buffer cheio: use Reset",
-    errno.EPERM: "não permitido (transição proibida ou daemon de outro usuário)",
+    errno.ENODEV: "o vbuf está OFFLINE",
+    errno.EAGAIN: "o vbuf está SUSPENSO",
+    errno.ENOSPC: "buffer cheio: use RESET",
+    errno.EPERM: "não permitido (transição proibida, ou só root/dono do daemon)",
     errno.EINVAL: "argumento inválido",
     errno.ENOTTY: "ioctl desconhecido pelo driver (binário antigo? rode make)",
 }
@@ -121,15 +117,13 @@ DICAS = {
 
 def descrever_erro(exc):
     nome = errno.errorcode.get(exc.errno, str(exc.errno))
-    texto = "%s (%s)" % (exc.strerror or os.strerror(exc.errno or 0), nome)
     dica = DICAS.get(exc.errno)
-    return "%s: %s" % (texto, dica) if dica else texto
+    return "%s (%s)" % (dica, nome) if dica else "%s (%s)" % (exc.strerror, nome)
 
 
 def duracao(segundos):
-    segundos = max(int(segundos), 0)
-    horas, resto = divmod(segundos, 3600)
-    minutos, segs = divmod(resto, 60)
+    minutos, segs = divmod(max(int(segundos), 0), 60)
+    horas, minutos = divmod(minutos, 60)
     if horas:
         return "%dh%02dm" % (horas, minutos)
     if minutos:
@@ -138,12 +132,11 @@ def duracao(segundos):
 
 
 def descrever_evento(evento):
-    seg, useg, tipo, codigo, valor = evento
-    hora = time.strftime("%H:%M:%S", time.localtime(seg))
+    _seg, _useg, tipo, codigo, valor = evento
     nome_tipo = NOMES_TIPO.get(tipo, "tipo %d" % tipo)
     nome_codigo = NOMES_CODIGO.get((tipo, codigo), "code %d" % codigo)
     texto_valor = "%+d" % valor if tipo == EV_REL else str(valor)
-    return "%s.%03d  %-6s %-10s %s" % (hora, useg // 1000, nome_tipo, nome_codigo, texto_valor)
+    return "%-6s %-10s %s" % (nome_tipo, nome_codigo, texto_valor)
 
 
 # --------------------------------------------------------------------------
@@ -151,11 +144,10 @@ def descrever_evento(evento):
 # --------------------------------------------------------------------------
 
 class Dispositivo:
-    """Descritor persistente: as consultas periodicas nao reabrem o /dev."""
+    """Descritor persistente para os ioctls: as consultas nao reabrem o /dev."""
 
     def __init__(self, caminho):
         self.caminho = caminho
-        self.chamadas = 0
         self._fd = None
 
     def existe(self):
@@ -172,7 +164,6 @@ class Dispositivo:
     def ioctl(self, comando, arg=0, tamanho_saida=0):
         if self._fd is None:
             self._fd = os.open(self.caminho, os.O_RDWR | os.O_NONBLOCK)
-        self.chamadas += 1
         try:
             if tamanho_saida:
                 buf = bytearray(tamanho_saida)
@@ -181,8 +172,7 @@ class Dispositivo:
             fcntl.ioctl(self._fd, comando, arg)
             return b""
         except OSError as exc:
-            if exc.errno in (errno.ENODEV, errno.ENOTCONN, errno.EIO,
-                             errno.EBADF, errno.ECONNABORTED):
+            if exc.errno in (errno.ENODEV, errno.ENOTCONN, errno.EIO, errno.EBADF):
                 self.fechar()  # daemon morreu ou foi reiniciado
             raise
 
@@ -196,10 +186,6 @@ class VbufReal:
     def __init__(self, caminho="/dev/vbuf"):
         self.caminho = caminho
         self.dev = Dispositivo(caminho)
-
-    @property
-    def ioctls_painel(self):
-        return self.dev.chamadas
 
     def existe(self):
         return self.dev.existe()
@@ -234,6 +220,7 @@ class VbufReal:
             os.close(fd)
 
     def ler(self):
+        """Como o cat: abre, le ate o EOF e fecha."""
         fd = os.open(self.caminho, os.O_RDONLY)
         partes = []
         try:
@@ -271,7 +258,7 @@ class VmouseReal:
     def estado(self):
         valores = VMOUSE_ESTADO.unpack(
             self.dev.ioctl(VMOUSE_GET_STATE, tamanho_saida=VMOUSE_ESTADO.size))
-        chaves = ("x", "y", "botoes", "modo", "fila", "reservado",
+        chaves = ("x", "y", "botoes", "modo", "fila", "ponteiro_real",
                   "gerados", "lidos", "descartados", "reads")
         return dict(zip(chaves, valores))
 
@@ -280,6 +267,9 @@ class VmouseReal:
 
     def set_mode(self, modo):
         self.dev.ioctl(VMOUSE_SET_MODE, INT32.pack(modo))
+
+    def set_real(self, ligar):
+        self.dev.ioctl(VMOUSE_SET_REAL, INT32.pack(ligar))
 
     def reset(self):
         self.dev.ioctl(VMOUSE_RESET)
@@ -307,7 +297,7 @@ class VmouseReal:
 
 
 class ProcessoDaemon:
-    """Daemon iniciado pelo painel: sudo ./<nome> -f [-t N] [-d], saida em arquivo."""
+    """Daemon iniciado pelo painel: sudo ./<nome> -f -t N, saida em arquivo."""
 
     def __init__(self, nome):
         self.nome = nome
@@ -315,24 +305,15 @@ class ProcessoDaemon:
         self.arquivo_log = os.path.join(tempfile.gettempdir(), "painel-%s.log" % nome)
         self.proc = None
         self.ajustar_permissao = False
-        self._leitor = None
-        self._resto = b""
         self._saida_informada = True
 
     def rodando_pelo_painel(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def iniciar(self, tempo, debug, pedir_senha):
+    def iniciar(self, tempo, pedir_senha):
         if not os.path.exists(self.binario):
             raise RuntimeError("%s não existe: rode make" % self.binario)
-        if self.rodando_pelo_painel():
-            raise RuntimeError("o %s já foi iniciado pelo painel" % self.nome)
-
-        comando = [self.binario, "-f"]
-        if tempo > 0:
-            comando += ["-t", str(tempo)]
-        if debug:
-            comando.append("-d")
+        comando = [self.binario, "-f", "-t", str(tempo)]
 
         senha = None
         if os.geteuid() != 0:
@@ -349,52 +330,30 @@ class ProcessoDaemon:
                     return False
                 comando = ["sudo", "-S", "-p", ""] + comando
 
-        self._fechar_leitor()
         # Arquivo em vez de pipe: se o painel fechar, o daemon continua com
         # onde escrever o log (um pipe sem leitor o mataria com SIGPIPE).
-        saida = open(self.arquivo_log, "wb")
-        try:
+        with open(self.arquivo_log, "wb") as saida:
             self.proc = subprocess.Popen(
                 comando, cwd=RAIZ,
                 stdin=subprocess.PIPE if senha is not None else subprocess.DEVNULL,
                 stdout=saida, stderr=subprocess.STDOUT)
-        finally:
-            saida.close()
         if senha is not None:
             try:
                 self.proc.stdin.write((senha + "\n").encode())
                 self.proc.stdin.close()
-            except (BrokenPipeError, OSError):
+            except OSError:
                 pass
-        self._leitor = open(self.arquivo_log, "rb")
-        self._resto = b""
         self._saida_informada = False
         self.ajustar_permissao = os.geteuid() != 0
         return True
-
-    def _fechar_leitor(self):
-        if self._leitor is not None:
-            self._leitor.close()
-            self._leitor = None
-
-    def ler_log_novo(self):
-        if self._leitor is None:
-            return []
-        dados = self._leitor.read()
-        if not dados:
-            return []
-        partes = (self._resto + dados).split(b"\n")
-        self._resto = partes.pop()
-        return [p.decode("utf-8", "replace") for p in partes]
 
     def saida_nova(self):
         """Codigo de saida do processo, informado uma unica vez."""
         if self.proc is None or self._saida_informada:
             return None
         codigo = self.proc.poll()
-        if codigo is None:
-            return None
-        self._saida_informada = True
+        if codigo is not None:
+            self._saida_informada = True
         return codigo
 
     def terminar(self):
@@ -404,14 +363,9 @@ class ProcessoDaemon:
     def liberar_dispositivo(self, caminho):
         """Sem a regra udev do setup_env.sh, o /dev nasce 0600 (so root)."""
         self.ajustar_permissao = False
-        if os.access(caminho, os.R_OK | os.W_OK):
-            return None
-        r = subprocess.run(["sudo", "-n", "chmod", "666", caminho],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
-        if r.returncode == 0:
-            return "permissão de %s ajustada (chmod 666)" % caminho
-        return "sem permissão em %s: rode scripts/setup_env.sh" % caminho
+        if not os.access(caminho, os.R_OK | os.W_OK):
+            subprocess.run(["sudo", "-n", "chmod", "666", caminho], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # --------------------------------------------------------------------------
@@ -426,27 +380,15 @@ class _Simulado:
         self.inicio = 0.0
         self.limite = 0
         self.pid = 0
-        self.logs = []
-
-    def _log(self, nivel, texto):
-        agora = time.time()
-        self.logs.append("[%s.%03d] [%-5s] %s: %s" % (
-            time.strftime("%H:%M:%S", time.localtime(agora)),
-            int(agora * 1000) % 1000, nivel, self.nome, texto))
 
     def _erro(self, codigo):
         raise OSError(codigo, os.strerror(codigo))
 
     def _checar(self):
         if self.rodando and self.limite and time.monotonic() - self.inicio >= self.limite:
-            self._log("INFO", "tempo maximo atingido")
-            self._log("INFO", "sessao CUSE encerrada")
             self.rodando = False
         if not self.rodando:
             self._erro(errno.ENOENT)
-
-    def _contar_ioctl(self):
-        pass
 
     def existe(self):
         try:
@@ -458,25 +400,15 @@ class _Simulado:
     def fechar(self):
         pass
 
-    def iniciar(self, tempo, debug):
+    def iniciar(self, tempo):
         self.rodando = True
         self.inicio = time.monotonic()
         self.limite = tempo
         self.pid = random.randint(2000, 30000)
-        self._log("INFO", "registrando %s (simulado)" % self.caminho)
-        self._log("INFO", "sessao CUSE iniciada (protocolo FUSE 7.31)")
-        self._log("INFO", "pid %d, dono uid 1000" % self.pid)
-        if tempo:
-            self._log("INFO", "encerramento automatico em %d s" % tempo)
-        else:
-            self._log("INFO", "sem tempo maximo: encerre com Ctrl+C, SIGTERM ou o ioctl SHUTDOWN")
-        if debug:
-            self._log("DEBUG", "log em nivel debug")
         self._ao_iniciar()
 
     def info(self):
         self._checar()
-        self._contar_ioctl()
         decorrido = int(time.monotonic() - self.inicio)
         restante = max(self.limite - decorrido, 0) if self.limite else 0
         return {"pid": self.pid, "dono_uid": 1000, "tempo_limite": self.limite,
@@ -484,21 +416,12 @@ class _Simulado:
 
     def shutdown(self):
         self._checar()
-        self._contar_ioctl()
-        self._log("INFO", "SHUTDOWN pedido por uid 1000 (pid %d)" % os.getpid())
-        self._log("INFO", "sessao CUSE encerrada")
-        self._log("INFO", "daemon encerrado")
         self.rodando = False
-
-    def ler_log_novo(self):
-        linhas, self.logs = self.logs, []
-        return linhas
 
 
 class VbufSimulado(_Simulado):
     def __init__(self):
         super().__init__("vbuf")
-        self.ioctls_painel = 0
         self._ao_iniciar()
 
     def _ao_iniciar(self):
@@ -506,11 +429,6 @@ class VbufSimulado(_Simulado):
         self.modo = 1
         self.c = dict(opens=0, reads=0, writes=0, ioctls=0, erros=0,
                       bytes_lidos=0, bytes_escritos=0)
-        self.ioctls_painel = 0
-
-    def _contar_ioctl(self):
-        self.c["ioctls"] += 1
-        self.ioctls_painel += 1
 
     def _erro(self, codigo):
         if self.rodando:
@@ -525,9 +443,7 @@ class VbufSimulado(_Simulado):
 
     def stats(self):
         self._checar()
-        self._contar_ioctl()
-        if self.modo == 1 and random.random() < 0.35:  # "outros processos"
-            self.c["reads"] += random.randint(1, 4)
+        self.c["ioctls"] += 1
         dados = dict(self.c)
         dados["tamanho"] = len(self.buffer)
         dados["modo"] = self.modo
@@ -535,18 +451,16 @@ class VbufSimulado(_Simulado):
 
     def set_mode(self, modo):
         self._checar()
-        self._contar_ioctl()
+        self.c["ioctls"] += 1
         if modo not in (0, 1, 2):
             self._erro(errno.EINVAL)
         if self.modo == 0 and modo == 2:
             self._erro(errno.EPERM)
-        if modo != self.modo:
-            self._log("INFO", "modo alterado para %s" % MODOS_VBUF[modo])
         self.modo = modo
 
     def reset(self):
         self._checar()
-        self._contar_ioctl()
+        self.c["ioctls"] += 1
         self.buffer.clear()
 
     def escrever(self, dados):
@@ -581,6 +495,7 @@ class VmouseSimulado(_Simulado):
 
     def _ao_iniciar(self):
         self.modo = 1
+        self.ponteiro_real = 0
         self.fila = collections.deque()
         self.gerados = self.lidos = self.descartados = self.reads = 0
         self._zerar_posicao()
@@ -648,17 +563,22 @@ class VmouseSimulado(_Simulado):
         self._checar()
         self._avancar()
         return {"x": self.x, "y": self.y, "botoes": self.botoes, "modo": self.modo,
-                "fila": len(self.fila), "reservado": 0, "gerados": self.gerados,
-                "lidos": self.lidos, "descartados": self.descartados, "reads": self.reads}
+                "fila": len(self.fila), "ponteiro_real": self.ponteiro_real,
+                "gerados": self.gerados, "lidos": self.lidos,
+                "descartados": self.descartados, "reads": self.reads}
 
     def set_mode(self, modo):
         self._checar()
         self._avancar()
         if modo not in (0, 1):
             self._erro(errno.EINVAL)
-        if modo != self.modo:
-            self._log("INFO", "modo alterado para %s" % MODOS_MOUSE[modo])
         self.modo = modo
+
+    def set_real(self, ligar):
+        self._checar()
+        if ligar:
+            self.modo = 0
+        self.ponteiro_real = ligar
 
     def reset(self):
         self._checar()
@@ -700,14 +620,9 @@ class ProcessoSimulado:
     def rodando_pelo_painel(self):
         return self.api.existe()
 
-    def iniciar(self, tempo, debug, pedir_senha):
-        if self.api.existe():
-            raise RuntimeError("o %s já está rodando" % self.api.nome)
-        self.api.iniciar(tempo, debug)
+    def iniciar(self, tempo, pedir_senha):
+        self.api.iniciar(tempo)
         return True
-
-    def ler_log_novo(self):
-        return self.api.ler_log_novo()
 
     def saida_nova(self):
         return None
@@ -716,7 +631,7 @@ class ProcessoSimulado:
         self.api.rodando = False
 
     def liberar_dispositivo(self, caminho):
-        return None
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -726,118 +641,54 @@ class ProcessoSimulado:
 C = {
     "fundo": "#eef1f5", "card": "#ffffff", "texto": "#1f2328", "suave": "#656d76",
     "borda": "#d0d7de", "azul": "#0969da", "verde": "#1a7f37", "ambar": "#bf8700",
-    "vermelho": "#cf222e", "cinza": "#8c959f",
+    "vermelho": "#cf222e", "cinza": "#8c959f", "caixa": "#f6f8fa",
 }
 COR_MODO_VBUF = {0: C["cinza"], 1: C["verde"], 2: C["ambar"]}
 COR_ESTADO = {"rodando": C["verde"], "parado": C["cinza"], "aviso": C["ambar"],
               "erro": C["vermelho"]}
 
 
-class QuadroDaemon(ttk.Frame):
-    """Status do processo daemon + iniciar/parar com tempo maximo."""
+class LinhaDaemon(ttk.Frame):
+    """Luz + status do processo daemon e os botoes Iniciar/Parar."""
 
     def __init__(self, master, ao_iniciar, ao_parar):
-        super().__init__(master, style="Card.TFrame", padding=(10, 8))
-        self.columnconfigure(2, weight=1)
-
-        self.luz = tk.Canvas(self, width=14, height=14, highlightthickness=0, bg=C["card"])
-        self.luz_id = self.luz.create_oval(2, 2, 13, 13, fill=C["cinza"], outline="")
-        self.luz.grid(row=0, column=0, padx=(0, 6))
-        self.status = ttk.Label(self, text="parado", style="CardForte.TLabel", width=10)
-        self.status.grid(row=0, column=1, sticky="w")
-        self.detalhe = ttk.Label(self, text="", style="CardSuave.TLabel")
-        self.detalhe.grid(row=0, column=2, sticky="w")
-        self.barra = ttk.Progressbar(self, length=90, maximum=1.0, value=0)
-        self.barra.grid(row=0, column=3, sticky="e")
-
-        linha = ttk.Frame(self, style="Card.TFrame")
-        linha.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(6, 0))
-        ttk.Label(linha, text="tempo máximo (s)", style="Card.TLabel").pack(side="left")
-        self.tempo = tk.StringVar(value="600")
-        ttk.Spinbox(linha, from_=0, to=86400, increment=60, width=7,
-                    textvariable=self.tempo).pack(side="left", padx=(4, 10))
-        self.debug = tk.BooleanVar(value=False)
-        ttk.Checkbutton(linha, text="log debug (-d)", variable=self.debug,
-                        style="Card.TCheckbutton").pack(side="left")
-        self.botao_parar = ttk.Button(linha, text="■  Parar", command=ao_parar)
+        super().__init__(master, style="Card.TFrame")
+        self.luz = tk.Canvas(self, width=12, height=12, highlightthickness=0, bg=C["card"])
+        self.luz_id = self.luz.create_oval(1, 1, 11, 11, fill=C["cinza"], outline="")
+        self.luz.pack(side="left", padx=(0, 6))
+        self.botao_parar = ttk.Button(self, text="Parar", width=7, command=ao_parar)
         self.botao_parar.pack(side="right")
-        self.botao_iniciar = ttk.Button(linha, text="▶  Iniciar", command=ao_iniciar,
-                                        style="Destaque.TButton")
+        self.botao_iniciar = ttk.Button(self, text="Iniciar", width=7, command=ao_iniciar)
         self.botao_iniciar.pack(side="right", padx=(0, 6))
-        self.mostrar("parado", "parado", "")
+        self.texto = ttk.Label(self, text="", style="Card.TLabel")
+        self.texto.pack(side="left")
+        self.mostrar("parado", "parado")
 
-    def mostrar(self, estado, texto, detalhe, fracao=0.0):
+    def mostrar(self, estado, texto):
         self.luz.itemconfigure(self.luz_id, fill=COR_ESTADO[estado])
-        self.status.configure(text=texto)
-        self.detalhe.configure(text=detalhe)
-        self.barra.configure(value=fracao)
-        self.botao_iniciar.state(["disabled"] if estado in ("rodando", "aviso") else ["!disabled"])
-        self.botao_parar.state(["!disabled"] if estado in ("rodando", "aviso") else ["disabled"])
-
-    def tempo_escolhido(self):
-        valor = int(self.tempo.get().strip())
-        if not 0 <= valor <= 7 * 24 * 3600:
-            raise ValueError(valor)
-        return valor
-
-
-class Grafico(tk.Canvas):
-    """Grafico de linhas dos ultimos N segundos (uma amostra por segundo)."""
-
-    def __init__(self, master, series, amostras=60, altura=64):
-        super().__init__(master, height=altura, highlightthickness=0, bg=C["card"])
-        self.series = series
-        self.valores = [collections.deque([0.0] * amostras, maxlen=amostras) for _ in series]
-        self.bind("<Configure>", lambda _e: self._desenhar())
-
-    def adicionar(self, *valores):
-        for fila, valor in zip(self.valores, valores):
-            fila.append(float(valor))
-        self._desenhar()
-
-    def _desenhar(self):
-        self.delete("all")
-        largura, altura = self.winfo_width(), self.winfo_height()
-        if largura < 20:
-            return
-        topo, base = 16, altura - 4
-        self.create_line(0, base, largura, base, fill=C["borda"])
-        maximo = max(max(max(f) for f in self.valores), 1.0)
-        x_legenda = 4
-        for (rotulo, cor), fila in zip(self.series, self.valores):
-            n = len(fila)
-            pontos = []
-            for i, valor in enumerate(fila):
-                pontos.append(2 + i * (largura - 4) / (n - 1))
-                pontos.append(base - valor * (base - topo) / maximo)
-            self.create_line(*pontos, fill=cor, width=2)
-            texto = "%s: %.0f" % (rotulo, fila[-1])
-            item = self.create_text(x_legenda, 2, anchor="nw", text=texto, fill=cor,
-                                    font=("TkSmallCaptionFont",))
-            x_legenda = self.bbox(item)[2] + 14
-        self.create_text(largura - 4, 2, anchor="ne", fill=C["suave"],
-                         text="máx %.0f · 60 s" % maximo, font=("TkSmallCaptionFont",))
+        self.texto.configure(text=texto)
+        ativo = estado in ("rodando", "aviso")
+        self.botao_iniciar.state(["disabled"] if ativo else ["!disabled"])
+        self.botao_parar.state(["!disabled"] if ativo else ["disabled"])
 
 
 class MaquinaEstados(tk.Canvas):
     """OFFLINE / ONLINE / SUSPENSO; clicar num estado pede SET_MODE."""
 
     POS = {0: 62, 1: 182, 2: 302}
-    Y = 30
+    Y = 22
 
     def __init__(self, master, ao_escolher):
-        super().__init__(master, width=364, height=100, highlightthickness=0, bg=C["card"])
+        super().__init__(master, width=364, height=76, highlightthickness=0, bg=C["card"])
         self.nos = {}
         y = self.Y
         for a, b in ((0, 1), (1, 2)):
             self.create_line(self.POS[a] + 52, y, self.POS[b] - 52, y,
                              arrow="both", fill=C["suave"], width=1.5)
         x_s, x_o = self.POS[2], self.POS[0]
-        self.create_line(x_s, y + 16, x_s, y + 36, x_o, y + 36, x_o, y + 18,
+        self.create_line(x_s, y + 16, x_s, y + 34, x_o, y + 34, x_o, y + 18,
                          arrow="last", fill=C["suave"], width=1.5)
-        self.create_text(182, y + 45, text="SUSPENSO → OFFLINE permitido",
-                         fill=C["suave"], font=("TkSmallCaptionFont",))
-        self.create_text(182, y + 60, text="OFFLINE → SUSPENSO é proibido (EPERM)",
+        self.create_text(182, y + 46, text="OFFLINE → SUSPENSO é proibido (EPERM)",
                          fill=C["vermelho"], font=("TkSmallCaptionFont",))
         for modo, x in self.POS.items():
             tag = "no%d" % modo
@@ -861,23 +712,22 @@ class MaquinaEstados(tk.Canvas):
 
 
 class TelaMouse(tk.Canvas):
-    """Area 800x600 em escala 1:2, com rastro do ponteiro."""
+    """Area 800x600 do driver em escala reduzida, com rastro do ponteiro."""
 
-    ESCALA = 0.5
+    ESCALA = 0.45
 
     def __init__(self, master, ao_clicar):
         largura = int(VMOUSE_LARGURA * self.ESCALA)
         altura = int(VMOUSE_ALTURA * self.ESCALA)
         super().__init__(master, width=largura, height=altura, bg="#0d1117",
-                         highlightthickness=1, highlightbackground=C["borda"])
+                         highlightthickness=0)
         for x in range(100, VMOUSE_LARGURA, 100):
             self.create_line(x * self.ESCALA, 0, x * self.ESCALA, altura, fill="#1f2630")
         for y in range(100, VMOUSE_ALTURA, 100):
             self.create_line(0, y * self.ESCALA, largura, y * self.ESCALA, fill="#1f2630")
         self.create_text(6, 5, anchor="nw", fill="#6e7681", font=("TkSmallCaptionFont",),
-                         text="800×600 · esquerdo: mover · direito: mover + clicar")
+                         text="clique: mover até o ponto · botão direito: mover e clicar")
         self.rastro = self.create_line(0, 0, 0, 0, fill="#2f81f7", width=2)
-        self.anel = self.create_oval(0, 0, 0, 0, outline="#f85149", width=2, state="hidden")
         self.ponteiro = self.create_polygon(0, 0, 0, 0, 0, 0, fill="white", outline="#0d1117")
         self.texto = self.create_text(largura - 6, altura - 5, anchor="se", fill="#8b949e",
                                       font=("TkFixedFont",), text="")
@@ -897,15 +747,12 @@ class TelaMouse(tk.Canvas):
         self.coords(self.rastro, *coords)
         self.coords(self.ponteiro, sx, sy, sx, sy + 17, sx + 4.5, sy + 12.5, sx + 12, sy + 12)
         self.itemconfigure(self.ponteiro, fill="#f85149" if botao else "white", state="normal")
-        self.coords(self.anel, sx - 11, sy - 11, sx + 11, sy + 11)
-        self.itemconfigure(self.anel, state="normal" if botao else "hidden")
         self.itemconfigure(self.texto, text="x=%d y=%d" % (x, y))
         self.itemconfigure(self.aviso, text="")
 
     def indisponivel(self, texto):
         self.itemconfigure(self.aviso, text=texto)
         self.itemconfigure(self.ponteiro, state="hidden")
-        self.itemconfigure(self.anel, state="hidden")
 
     def limpar_rastro(self):
         self.pontos.clear()
@@ -921,9 +768,9 @@ class Painel(tk.Tk):
     def __init__(self, simulado):
         super().__init__()
         self.simulado = simulado
-        self.title("Painel vbuf + vmouse (CUSE)" + (" · simulado" if simulado else ""))
-        self.geometry("1240x800")
-        self.minsize(1080, 680)
+        self.title("Painel vbuf + vmouse" + (" (simulado)" if simulado else ""))
+        self.geometry("1000x680")
+        self.minsize(900, 600)
 
         if simulado:
             self.vbuf, self.mouse = VbufSimulado(), VmouseSimulado()
@@ -935,18 +782,14 @@ class Painel(tk.Tk):
                               "vmouse": ProcessoDaemon("vmouse")}
         self.apis = {"vbuf": self.vbuf, "vmouse": self.mouse}
         self.ok = {"vbuf": False, "vmouse": False}
-
         self._tick = 0
         self._ultimo_mouse = None
-        self._ultimo_vbuf = None
-        self._amostra_anterior = {}
-        self._lidos_painel = 0
+        self._tamanho_mostrado = None
 
         self._estilos()
         self._montar()
+        self.linhas = {"vbuf": self.l_vbuf, "vmouse": self.l_mouse}
         self.protocol("WM_DELETE_WINDOW", self._ao_fechar)
-        self._registrar("painel", "modo simulado: nenhum /dev é usado" if simulado else
-                        "monitorando /dev/vbuf e /dev/vmouse (raiz: %s)" % RAIZ)
         self.after(50, self._ciclo)
 
     # ---------------------------------------------------------------- layout
@@ -956,270 +799,175 @@ class Painel(tk.Tk):
         if "clam" in estilo.theme_names():
             estilo.theme_use("clam")
         base = tkfont.nametofont("TkDefaultFont")
-        familia = base.actual("family")
-        self.fonte_titulo = tkfont.Font(family=familia, size=base.actual("size") + 5, weight="bold")
-        self.fonte_secao = tkfont.Font(family=familia, size=base.actual("size") + 1, weight="bold")
-        self.fonte_numero = tkfont.Font(family=familia, size=base.actual("size") + 3, weight="bold")
+        familia, tamanho = base.actual("family"), base.actual("size")
+        self.fonte_titulo = tkfont.Font(family=familia, size=tamanho + 5, weight="bold")
+        self.fonte_secao = tkfont.Font(family=familia, size=tamanho + 2, weight="bold")
 
         self.configure(bg=C["fundo"])
         estilo.configure(".", background=C["fundo"], foreground=C["texto"])
         estilo.configure("TFrame", background=C["fundo"])
-        estilo.configure("Card.TFrame", background=C["card"], relief="solid", borderwidth=0)
+        estilo.configure("Card.TFrame", background=C["card"])
         estilo.configure("TLabel", background=C["fundo"], foreground=C["texto"])
         estilo.configure("Titulo.TLabel", font=self.fonte_titulo)
         estilo.configure("Suave.TLabel", foreground=C["suave"])
-        estilo.configure("Secao.TLabel", font=self.fonte_secao)
         estilo.configure("Card.TLabel", background=C["card"])
         estilo.configure("CardSuave.TLabel", background=C["card"], foreground=C["suave"])
-        estilo.configure("CardForte.TLabel", background=C["card"], font=self.fonte_secao)
-        estilo.configure("Numero.TLabel", background=C["card"], font=self.fonte_numero)
+        estilo.configure("Secao.TLabel", background=C["card"], font=self.fonte_secao)
         estilo.configure("Card.TCheckbutton", background=C["card"])
-        estilo.configure("TCheckbutton", background=C["fundo"])
-        estilo.configure("Destaque.TButton", foreground="white", background=C["azul"])
-        estilo.map("Destaque.TButton",
-                   background=[("disabled", C["borda"]), ("active", "#0550ae")],
-                   foreground=[("disabled", C["suave"])])
         estilo.configure("Simulado.TLabel", background=C["ambar"], foreground="white",
                          padding=(8, 2))
         estilo.configure("Horizontal.TProgressbar", troughcolor=C["fundo"],
                          background=C["azul"], bordercolor=C["borda"])
 
-    def _secao(self, master, titulo):
-        quadro = ttk.Frame(master, style="Card.TFrame", padding=(10, 8))
-        ttk.Label(quadro, text=titulo, style="CardForte.TLabel").pack(anchor="w", pady=(0, 4))
-        return quadro
+    def _rotulo(self, master, texto):
+        ttk.Label(master, text=texto, style="CardSuave.TLabel").pack(anchor="w", pady=(8, 2))
 
-    def _numero(self, master, rotulo, coluna, linha=0):
-        var = tk.StringVar(value="–")
-        caixa = ttk.Frame(master, style="Card.TFrame")
-        caixa.grid(row=linha, column=coluna, sticky="w", padx=(0, 18), pady=2)
-        ttk.Label(caixa, text=rotulo, style="CardSuave.TLabel").pack(anchor="w")
-        ttk.Label(caixa, textvariable=var, style="Numero.TLabel").pack(anchor="w")
-        return var
+    def _mensagem(self, master):
+        """Resultado da ultima acao, no rodape do quadro (reservado antes do resto)."""
+        rotulo = tk.Label(master, text="", anchor="w", justify="left", bg=C["card"],
+                          fg=C["suave"], wraplength=440)
+        rotulo.pack(side="bottom", fill="x", pady=(6, 0))
+        return rotulo
 
     def _montar(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(2, weight=1)
+        self.rowconfigure(1, weight=1)
 
-        topo = ttk.Frame(self, padding=(14, 10, 14, 6))
+        topo = ttk.Frame(self, padding=(14, 10, 14, 8))
         topo.grid(row=0, column=0, sticky="ew")
         ttk.Label(topo, text="vbuf + vmouse", style="Titulo.TLabel").pack(side="left")
-        ttk.Label(topo, text="   drivers de caractere em espaço de usuário (CUSE / libfuse3)",
+        ttk.Label(topo, text="   drivers de caractere em espaço de usuário (CUSE)",
                   style="Suave.TLabel").pack(side="left", pady=(6, 0))
         if self.simulado:
-            ttk.Label(topo, text="MODO SIMULADO · dados fictícios",
-                      style="Simulado.TLabel").pack(side="right")
-        self.ao_vivo = tk.BooleanVar(value=True)
-        ttk.Checkbutton(topo, text="atualizar ao vivo", variable=self.ao_vivo).pack(
-            side="right", padx=12)
+            ttk.Label(topo, text="MODO SIMULADO", style="Simulado.TLabel").pack(side="right")
         self.cuse = ttk.Label(topo, text="", style="Suave.TLabel")
-        self.cuse.pack(side="right", padx=6)
+        self.cuse.pack(side="right", padx=8)
 
-        corpo = ttk.Frame(self, padding=(14, 0, 14, 6))
+        corpo = ttk.Frame(self, padding=(14, 0, 14, 14))
         corpo.grid(row=1, column=0, sticky="nsew")
-        corpo.columnconfigure(0, weight=4, uniform="col")
-        corpo.columnconfigure(1, weight=6, uniform="col")
-        esquerda = ttk.Frame(corpo)
+        corpo.rowconfigure(0, weight=1)
+        corpo.columnconfigure(0, weight=1, uniform="col")
+        corpo.columnconfigure(1, weight=1, uniform="col")
+        esquerda = ttk.Frame(corpo, style="Card.TFrame", padding=12)
         esquerda.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
-        direita = ttk.Frame(corpo)
+        direita = ttk.Frame(corpo, style="Card.TFrame", padding=12)
         direita.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         self._montar_vbuf(esquerda)
         self._montar_mouse(direita)
 
-        rodape = ttk.Frame(self, padding=(14, 0, 14, 4))
-        rodape.grid(row=2, column=0, sticky="nsew")
-        rodape.columnconfigure(0, weight=1)
-        rodape.rowconfigure(1, weight=1)
-        ttk.Label(rodape, text="Log dos daemons e do painel", style="Secao.TLabel").grid(
-            row=0, column=0, sticky="w")
-        self.log = tk.Text(rodape, height=6, wrap="none", font=("TkFixedFont",),
-                           bg="#0d1117", fg="#c9d1d9", insertbackground="#c9d1d9",
-                           relief="flat", padx=8, pady=4, state="disabled")
-        self.log.grid(row=1, column=0, sticky="nsew")
-        rolagem = ttk.Scrollbar(rodape, orient="vertical", command=self.log.yview)
-        rolagem.grid(row=1, column=1, sticky="ns")
-        self.log.configure(yscrollcommand=rolagem.set)
-        for tag, cor in (("ERRO", "#ff7b72"), ("AVISO", "#d29922"), ("DEBUG", "#6e7681"),
-                         ("painel", "#79c0ff"), ("INFO", "#c9d1d9")):
-            self.log.tag_configure(tag, foreground=cor)
+    def _montar_vbuf(self, c):
+        ttk.Label(c, text="/dev/vbuf · buffer de 4096 bytes", style="Secao.TLabel").pack(
+            anchor="w")
+        self.l_vbuf = LinhaDaemon(c, lambda: self._iniciar("vbuf"), lambda: self._parar("vbuf"))
+        self.l_vbuf.pack(fill="x", pady=(6, 0))
+        self.msg_vbuf = self._mensagem(c)
 
-        self.status = ttk.Label(self, text="", style="Suave.TLabel", padding=(14, 0, 14, 6))
-        self.status.grid(row=3, column=0, sticky="ew")
-
-    def _montar_vbuf(self, coluna):
-        ttk.Label(coluna, text="/dev/vbuf · buffer de 4096 bytes", style="Secao.TLabel").pack(
-            anchor="w", pady=(0, 4))
-        self.q_vbuf = QuadroDaemon(coluna, lambda: self._iniciar("vbuf"),
-                                   lambda: self._parar("vbuf"))
-        self.q_vbuf.pack(fill="x", pady=(0, 8))
-
-        sec = self._secao(coluna, "Máquina de estados · clique para SET_MODE")
-        sec.pack(fill="x", pady=(0, 8))
-        self.maquina = MaquinaEstados(sec, self._vbuf_modo)
+        self._rotulo(c, "Estado (clique para mudar)")
+        self.maquina = MaquinaEstados(c, self._vbuf_modo)
         self.maquina.pack(anchor="w")
 
-        sec = self._secao(coluna, "Buffer")
-        sec.pack(fill="x", pady=(0, 8))
-        linha = ttk.Frame(sec, style="Card.TFrame")
+        self._rotulo(c, "Escrever no buffer (write)")
+        linha = ttk.Frame(c, style="Card.TFrame")
         linha.pack(fill="x")
-        self.barra_buffer = ttk.Progressbar(linha, maximum=VBUF_CAPACIDADE, value=0)
-        self.barra_buffer.pack(side="left", fill="x", expand=True)
-        self.texto_buffer = ttk.Label(linha, text="–", style="Card.TLabel", width=22, anchor="e")
-        self.texto_buffer.pack(side="left", padx=(8, 0))
-
-        linha = ttk.Frame(sec, style="Card.TFrame")
-        linha.pack(fill="x", pady=(6, 0))
         self.entrada = ttk.Entry(linha)
         self.entrada.pack(side="left", fill="x", expand=True)
         self.entrada.bind("<Return>", lambda _e: self._vbuf_escrever())
-        self.quebra = tk.BooleanVar(value=True)
-        ttk.Checkbutton(linha, text="\\n", variable=self.quebra,
-                        style="Card.TCheckbutton").pack(side="left", padx=4)
-        ttk.Button(linha, text="write", command=self._vbuf_escrever).pack(side="left")
+        ttk.Button(linha, text="write", command=self._vbuf_escrever).pack(side="left", padx=(6, 0))
 
-        linha = ttk.Frame(sec, style="Card.TFrame")
-        linha.pack(fill="x", pady=(6, 4))
+        linha = ttk.Frame(c, style="Card.TFrame")
+        linha.pack(fill="x", pady=(10, 2))
+        ttk.Label(linha, text="Conteúdo do buffer (read até o EOF)",
+                  style="CardSuave.TLabel").pack(side="left")
+        self.texto_tamanho = ttk.Label(linha, text="", style="CardSuave.TLabel")
+        self.texto_tamanho.pack(side="right")
+        self.barra_buffer = ttk.Progressbar(c, maximum=VBUF_CAPACIDADE)
+        self.barra_buffer.pack(fill="x", pady=(0, 4))
+        self.conteudo = tk.Text(c, height=7, wrap="char", font=("TkFixedFont",),
+                                relief="flat", bg=C["caixa"], fg=C["texto"], padx=8, pady=6,
+                                highlightthickness=1, highlightbackground=C["borda"],
+                                state="disabled")
+        self.conteudo.tag_configure("vazio", foreground=C["cinza"])
+        self.conteudo.pack(fill="both", expand=True)
+
+        linha = ttk.Frame(c, style="Card.TFrame")
+        linha.pack(fill="x", pady=(6, 0))
         ttk.Button(linha, text="read (cat)", command=self._vbuf_ler).pack(side="left")
         ttk.Button(linha, text="RESET", command=self._vbuf_reset).pack(side="left", padx=6)
-        self.texto_lido = ttk.Label(linha, text="", style="CardSuave.TLabel")
-        self.texto_lido.pack(side="left", padx=4)
-        self.conteudo = tk.Text(sec, height=4, wrap="char", font=("TkFixedFont",),
-                                relief="flat", bg=C["fundo"], state="disabled")
-        self.conteudo.pack(fill="x")
+        self.texto_contadores = ttk.Label(c, text="", style="CardSuave.TLabel")
+        self.texto_contadores.pack(anchor="w", pady=(6, 0))
 
-        sec = self._secao(coluna, "Estatísticas (VBUF_GET_STATS)")
-        sec.pack(fill="both", expand=True)
-        grade = ttk.Frame(sec, style="Card.TFrame")
-        grade.pack(fill="x")
-        self.v_opens = self._numero(grade, "opens", 0)
-        self.v_reads = self._numero(grade, "reads", 1)
-        self.v_writes = self._numero(grade, "writes", 2)
-        self.v_ioctls = self._numero(grade, "ioctls", 0, 1)
-        self.v_erros = self._numero(grade, "erros", 1, 1)
-        self.v_bytes = self._numero(grade, "bytes lidos / escritos", 2, 1)
-        self.grafico_vbuf = Grafico(sec, [("read+write/s", C["azul"]),
-                                          ("ioctl/s (sem o painel)", C["ambar"])])
-        self.grafico_vbuf.pack(fill="x", pady=(6, 0))
+    def _montar_mouse(self, c):
+        ttk.Label(c, text="/dev/vmouse · mouse (eventos evdev)", style="Secao.TLabel").pack(
+            anchor="w")
+        self.l_mouse = LinhaDaemon(c, lambda: self._iniciar("vmouse"),
+                                   lambda: self._parar("vmouse"))
+        self.l_mouse.pack(fill="x", pady=(6, 8))
 
-    def _montar_mouse(self, coluna):
-        ttk.Label(coluna, text="/dev/vmouse · mouse simulado (eventos evdev)",
-                  style="Secao.TLabel").pack(anchor="w", pady=(0, 4))
-        self.q_mouse = QuadroDaemon(coluna, lambda: self._iniciar("vmouse"),
-                                    lambda: self._parar("vmouse"))
-        self.q_mouse.pack(fill="x", pady=(0, 8))
+        self.msg_mouse = self._mensagem(c)
 
-        sec = ttk.Frame(coluna, style="Card.TFrame", padding=(10, 8))
-        sec.pack(fill="both", expand=True)
-        sec.columnconfigure(1, weight=1)
-        sec.rowconfigure(0, weight=1)
+        self.tela = TelaMouse(c, self._mouse_clique_tela)
+        self.tela.pack(anchor="w")
 
-        self.tela = TelaMouse(sec, self._mouse_clique_tela)
-        self.tela.grid(row=0, column=0, sticky="nw")
-
-        lado = ttk.Frame(sec, style="Card.TFrame")
-        lado.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
-        ttk.Label(lado, text="Eventos lidos (read → struct input_event)",
-                  style="CardForte.TLabel").pack(anchor="w")
-        self.capturar = tk.BooleanVar(value=True)
-        ttk.Checkbutton(lado, text="ler eventos (consome a fila do driver)",
-                        variable=self.capturar, command=self._mouse_captura_mudou,
-                        style="Card.TCheckbutton").pack(anchor="w", pady=(2, 4))
-        quadro_lista = ttk.Frame(lado, style="Card.TFrame")
-        quadro_lista.pack(fill="both", expand=True)
-        self.lista = tk.Listbox(quadro_lista, font=("TkFixedFont",), activestyle="none",
-                                relief="flat", bg=C["fundo"], highlightthickness=0)
-        self.lista.pack(side="left", fill="both", expand=True)
-        rolagem = ttk.Scrollbar(quadro_lista, orient="vertical", command=self.lista.yview)
-        rolagem.pack(side="right", fill="y")
-        self.lista.configure(yscrollcommand=rolagem.set)
-
-        grade = ttk.Frame(sec, style="Card.TFrame")
-        grade.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        self.v_pos = self._numero(grade, "posição", 0)
-        self.v_botao = self._numero(grade, "botão", 1)
-        self.v_modo_mouse = self._numero(grade, "modo", 2)
-        self.v_gerados = self._numero(grade, "gerados", 3)
-        self.v_lidos = self._numero(grade, "lidos", 4)
-        self.v_descartados = self._numero(grade, "descartados", 5)
-        fila = ttk.Frame(grade, style="Card.TFrame")
-        fila.grid(row=0, column=6, sticky="w")
-        self.texto_fila = ttk.Label(fila, text="fila –/256", style="CardSuave.TLabel")
-        self.texto_fila.pack(anchor="w")
-        self.barra_fila = ttk.Progressbar(fila, maximum=VMOUSE_FILA, length=110)
-        self.barra_fila.pack(anchor="w", pady=(4, 0))
-
-        controles = ttk.Frame(sec, style="Card.TFrame")
-        controles.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        self.botao_pausa = ttk.Button(controles, text="⏸  Pausar", width=11,
+        controles = ttk.Frame(c, style="Card.TFrame")
+        controles.pack(fill="x", pady=(8, 0))
+        self.botao_pausa = ttk.Button(controles, text="Pausar", width=8,
                                       command=self._mouse_alternar)
         self.botao_pausa.pack(side="left")
-        ttk.Button(controles, text="RESET", command=self._mouse_reset).pack(side="left", padx=6)
-        ttk.Button(controles, text="clique", command=lambda: self._mouse_injetar(0, 0, True)).pack(
-            side="left")
-        ttk.Label(controles, text="   dx", style="Card.TLabel").pack(side="left")
-        self.dx = tk.StringVar(value="20")
-        ttk.Entry(controles, textvariable=self.dx, width=6).pack(side="left", padx=2)
+        ttk.Button(controles, text="RESET", width=7, command=self._mouse_reset).pack(
+            side="left", padx=6)
+        self.real = tk.BooleanVar(value=False)
+        ttk.Checkbutton(controles, text="Mover o ponteiro real", variable=self.real,
+                        command=self._mouse_real, style="Card.TCheckbutton").pack(
+            side="left", padx=(8, 0))
+
+        controles = ttk.Frame(c, style="Card.TFrame")
+        controles.pack(fill="x", pady=(6, 0))
+        ttk.Label(controles, text="Injetar   dx", style="Card.TLabel").pack(side="left")
+        self.dx = tk.StringVar(value="40")
+        ttk.Entry(controles, textvariable=self.dx, width=6).pack(side="left", padx=(4, 8))
         ttk.Label(controles, text="dy", style="Card.TLabel").pack(side="left")
-        self.dy = tk.StringVar(value="-10")
-        ttk.Entry(controles, textvariable=self.dy, width=6).pack(side="left", padx=2)
+        self.dy = tk.StringVar(value="-20")
+        ttk.Entry(controles, textvariable=self.dy, width=6).pack(side="left", padx=(4, 8))
         self.com_clique = tk.BooleanVar(value=False)
-        ttk.Checkbutton(controles, text="com clique", variable=self.com_clique,
-                        style="Card.TCheckbutton").pack(side="left", padx=4)
-        ttk.Button(controles, text="VMOUSE_INJECT", command=self._mouse_injetar_campos).pack(
-            side="left")
+        ttk.Checkbutton(controles, text="clique", variable=self.com_clique,
+                        style="Card.TCheckbutton").pack(side="left")
+        ttk.Button(controles, text="Injetar", command=self._mouse_injetar_campos).pack(
+            side="right")
 
-        self.grafico_mouse = Grafico(sec, [("gerados/s", C["azul"]),
-                                           ("lidos/s", C["verde"]),
-                                           ("descartados/s", C["vermelho"])])
-        self.grafico_mouse.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        linha = ttk.Frame(c, style="Card.TFrame")
+        linha.pack(fill="x", pady=(8, 2))
+        self.texto_fila = ttk.Label(linha, text="", style="CardSuave.TLabel")
+        self.texto_fila.pack(side="left")
+        self.capturar = tk.BooleanVar(value=True)
+        ttk.Checkbutton(linha, text="ler eventos (read)", variable=self.capturar,
+                        command=self._mouse_captura_mudou,
+                        style="Card.TCheckbutton").pack(side="right")
+        self.barra_fila = ttk.Progressbar(c, maximum=VMOUSE_FILA)
+        self.barra_fila.pack(fill="x")
+        self.lista = tk.Listbox(c, height=5, font=("TkFixedFont",), activestyle="none",
+                                relief="flat", bg=C["caixa"], highlightthickness=1,
+                                highlightbackground=C["borda"])
+        self.lista.pack(fill="both", expand=True, pady=(4, 0))
 
-    # ---------------------------------------------------------------- log
+    # ---------------------------------------------------------------- mensagens
 
-    def _registrar(self, origem, texto, nivel="INFO"):
-        if origem == "painel":
-            linha = "[%s] [%-5s] painel: %s" % (time.strftime("%H:%M:%S"), nivel, texto)
-            tag = "painel" if nivel == "INFO" else nivel
-            self.status.configure(text=texto)
-        else:
-            linha = texto
-            tag = "INFO"
-            for nome in ("ERRO", "AVISO", "DEBUG"):
-                if "[%s" % nome in texto:
-                    tag = nome
-            if not texto.startswith("["):
-                tag = "AVISO"  # saida do sudo, por exemplo "Sorry, try again."
-        self.log.configure(state="normal")
-        self.log.insert("end", linha + "\n", tag)
-        if int(self.log.index("end-1c").split(".")[0]) > 1500:
-            self.log.delete("1.0", "300.0")
-        self.log.see("end")
-        self.log.configure(state="disabled")
+    def _avisar(self, nome, texto, erro=False):
+        rotulo = self.msg_vbuf if nome == "vbuf" else self.msg_mouse
+        rotulo.configure(text=texto, fg=C["vermelho"] if erro else C["verde"])
 
-    def _executar(self, descricao, funcao, *args):
+    def _executar(self, nome, descricao, funcao, *args):
         try:
             return True, funcao(*args)
         except OSError as exc:
-            self._registrar("painel", "%s: %s" % (descricao, descrever_erro(exc)), "ERRO")
+            self._avisar(nome, "%s: %s" % (descricao, descrever_erro(exc)), erro=True)
             return False, None
 
     # ---------------------------------------------------------------- daemons
 
     def _iniciar(self, nome):
-        quadro = self.q_vbuf if nome == "vbuf" else self.q_mouse
         api, processo = self.apis[nome], self.processos[nome]
         if api.existe():
-            messagebox.showinfo("Já está rodando",
-                                "%s já existe: o daemon já está rodando." % api.caminho)
-            return
-        try:
-            tempo = quadro.tempo_escolhido()
-        except ValueError:
-            messagebox.showerror("Tempo inválido",
-                                 "Use segundos inteiros entre 0 e 604800 (0 = sem limite).")
-            return
-        if tempo == 0 and not messagebox.askyesno(
-                "Sem tempo máximo",
-                "Com 0 o daemon roda até ser parado (Parar, Ctrl+C ou SIGTERM). Continuar?"):
+            self._avisar(nome, "%s já existe: o daemon já está rodando" % api.caminho)
             return
 
         def pedir_senha():
@@ -1227,40 +975,35 @@ class Painel(tk.Tk):
                 "sudo", "Senha do sudo para iniciar o %s:" % nome, show="*", parent=self)
 
         try:
-            iniciado = processo.iniciar(tempo, quadro.debug.get(), pedir_senha)
+            iniciado = processo.iniciar(TEMPO_PADRAO, pedir_senha)
         except (OSError, RuntimeError) as exc:
-            self._registrar("painel", "não foi possível iniciar o %s: %s" % (nome, exc), "ERRO")
-            messagebox.showerror("Falha ao iniciar", str(exc))
+            self._avisar(nome, "não foi possível iniciar: %s" % exc, erro=True)
             return
-        if not iniciado:
-            return
-        self._registrar("painel", "iniciando %s (tempo máximo: %s; log em %s)" % (
-            nome, duracao(tempo) if tempo else "sem limite", processo.arquivo_log))
-        quadro.mostrar("aviso", "iniciando…", "aguardando %s" % api.caminho)
+        if iniciado:
+            self._avisar(nome, "iniciando %s (encerra sozinho em 30 min)" % nome)
+            self.linhas[nome].mostrar("aviso", "iniciando…")
 
     def _parar(self, nome):
         api, processo = self.apis[nome], self.processos[nome]
         try:
             api.shutdown()
-            self._registrar("painel", "SHUTDOWN enviado ao %s" % nome)
+            self._avisar(nome, "SHUTDOWN enviado: o daemon encerra e o %s some" % api.caminho)
         except OSError as exc:
             if processo.rodando_pelo_painel():
                 processo.terminar()
-                self._registrar("painel", "SHUTDOWN falhou (%s); SIGTERM enviado ao processo"
-                                % descrever_erro(exc), "AVISO")
+                self._avisar(nome, "SHUTDOWN recusado; SIGTERM enviado ao processo")
             else:
-                self._registrar("painel", "SHUTDOWN do %s: %s" % (nome, descrever_erro(exc)),
-                                "ERRO")
+                self._avisar(nome, "SHUTDOWN: %s" % descrever_erro(exc), erro=True)
         api.fechar()
 
     def _ao_fechar(self):
-        ativos = [n for n, p in self.processos.items() if p.rodando_pelo_painel()]
+        ativos = [n for n, p in self.processos.items()
+                  if p.rodando_pelo_painel() and not self.simulado]
         if ativos:
             resposta = messagebox.askyesnocancel(
                 "Encerrar daemons?",
                 "Daemons iniciados pelo painel ainda rodando: %s.\n\n"
-                "Sim: encerrar agora.\n"
-                "Não: deixar rodando (o tempo máximo continua valendo)." % ", ".join(ativos))
+                "Sim: encerrar agora.\nNão: deixar rodando." % ", ".join(ativos))
             if resposta is None:
                 return
             if resposta:
@@ -1275,263 +1018,238 @@ class Painel(tk.Tk):
     def _ciclo(self):
         self._tick += 1
         try:
-            if self.ao_vivo.get():
-                self._atualizar_mouse()
-                if self._tick % 5 == 1:
-                    self._atualizar_vbuf()
-                if self._tick % 10 == 1:
-                    self._atualizar_infos()
-                    self._amostrar()
-            self._coletar_logs()
+            self._atualizar_mouse()
+            if self._tick % 5 == 1:
+                self._atualizar_vbuf()
+            if self._tick % 10 == 1:
+                self._atualizar_infos()
+                self._verificar_processos()
         except Exception as exc:  # o laco nunca pode morrer
-            self._registrar("painel", "erro interno: %r" % (exc,), "ERRO")
+            self._avisar("vbuf", "erro interno do painel: %r" % (exc,), erro=True)
         self.after(self.TICK_MS, self._ciclo)
 
-    def _sem_daemon(self, nome, quadro, exc=None):
+    def _sem_daemon(self, nome, exc=None):
         self.ok[nome] = False
         self.apis[nome].fechar()
         if exc is None or exc.errno == errno.ENOENT:
-            if not self.processos[nome].rodando_pelo_painel() or self.simulado:
-                quadro.mostrar("parado", "parado", "%s não existe" % self.apis[nome].caminho)
+            if self.simulado or not self.processos[nome].rodando_pelo_painel():
+                self.linhas[nome].mostrar("parado", "parado")
         else:
-            quadro.mostrar("aviso", "sem acesso", descrever_erro(exc))
+            self.linhas[nome].mostrar("aviso", "sem acesso: " + descrever_erro(exc))
+
+    def _atualizar_infos(self, nomes=("vbuf", "vmouse")):
+        for nome in nomes:
+            if not self.ok[nome]:
+                continue
+            try:
+                i = self.apis[nome].info()
+            except OSError:
+                self.linhas[nome].mostrar("rodando", "rodando")
+                continue
+            texto = "rodando, pid %d" % i["pid"]
+            if i["tempo_limite"]:
+                texto += " (fim em %s)" % duracao(i["tempo_restante"])
+            self.linhas[nome].mostrar("rodando", texto)
+        if not self.simulado:
+            self.cuse.configure(text="/dev/cuse presente" if os.path.exists("/dev/cuse")
+                                else "/dev/cuse ausente (sudo modprobe cuse)")
+
+    def _verificar_processos(self):
+        for nome, processo in self.processos.items():
+            codigo = processo.saida_nova()
+            if codigo and not self.apis[nome].existe():
+                self.linhas[nome].mostrar("erro", "falhou (código %d)" % codigo)
+                self._avisar(nome, "o daemon terminou com erro: veja %s" % processo.arquivo_log,
+                             erro=True)
+            if processo.ajustar_permissao and self.apis[nome].existe():
+                processo.liberar_dispositivo(self.apis[nome].caminho)
+
+    # ---------------------------------------------------------------- vbuf
+
+    def _mostrar_conteudo(self, dados):
+        self.conteudo.configure(state="normal")
+        self.conteudo.delete("1.0", "end")
+        if dados:
+            self.conteudo.insert("1.0", dados.decode("utf-8", "replace"))
+        else:
+            self.conteudo.insert("1.0", "(buffer vazio)", "vazio")
+        self.conteudo.configure(state="disabled")
+        self._tamanho_mostrado = len(dados)
 
     def _atualizar_vbuf(self):
         if not self.vbuf.existe():
-            if self.ok["vbuf"]:
-                self._registrar("painel", "/dev/vbuf removido (daemon encerrado)")
-            self._sem_daemon("vbuf", self.q_vbuf)
+            self._sem_daemon("vbuf")
             self.maquina.marcar(None)
-            self.texto_buffer.configure(text="–")
+            self.texto_tamanho.configure(text="")
+            self.texto_contadores.configure(text="")
             self.barra_buffer.configure(value=0)
+            self._tamanho_mostrado = None
             return
         try:
             s = self.vbuf.stats()
         except OSError as exc:
-            self._sem_daemon("vbuf", self.q_vbuf, exc)
+            self._sem_daemon("vbuf", exc)
             self.maquina.marcar(None)
             return
         if not self.ok["vbuf"]:
             self.ok["vbuf"] = True
             self._atualizar_infos(("vbuf",))
-        self._ultimo_vbuf = s
+
         self.maquina.marcar(s["modo"])
         self.barra_buffer.configure(value=s["tamanho"])
-        self.texto_buffer.configure(text="%d / %d bytes (%.0f%%)" % (
-            s["tamanho"], VBUF_CAPACIDADE, 100.0 * s["tamanho"] / VBUF_CAPACIDADE))
-        self.v_opens.set(str(s["opens"]))
-        self.v_reads.set(str(s["reads"]))
-        self.v_writes.set(str(s["writes"]))
-        self.v_ioctls.set("%d (%d do painel)" % (s["ioctls"], self.vbuf.ioctls_painel))
-        self.v_erros.set(str(s["erros"]))
-        self.v_bytes.set("%d / %d" % (s["bytes_lidos"], s["bytes_escritos"]))
+        self.texto_tamanho.configure(text="%d / %d bytes" % (s["tamanho"], VBUF_CAPACIDADE))
+        self.texto_contadores.configure(
+            text="ioctl GET_STATS: opens %d · reads %d · writes %d · erros %d" % (
+                s["opens"], s["reads"], s["writes"], s["erros"]))
+
+        # Outro programa (echo no terminal, por exemplo) mudou o buffer: rele.
+        if s["tamanho"] != self._tamanho_mostrado:
+            if s["tamanho"] == 0:
+                self._mostrar_conteudo(b"")
+            elif s["modo"] == 1:
+                try:
+                    self._mostrar_conteudo(self.vbuf.ler())
+                except OSError:
+                    pass
+
+    def _vbuf_modo(self, modo):
+        ok, _ = self._executar("vbuf", "SET_MODE %s" % MODOS_VBUF[modo], self.vbuf.set_mode, modo)
+        if ok:
+            self._avisar("vbuf", "modo alterado para %s" % MODOS_VBUF[modo])
+        self._atualizar_vbuf()
+
+    def _vbuf_escrever(self):
+        texto = self.entrada.get()
+        if not texto:
+            self._avisar("vbuf", "digite um texto para escrever", erro=True)
+            return
+        ok, n = self._executar("vbuf", "write", self.vbuf.escrever, (texto + "\n").encode())
+        if ok:
+            self.entrada.delete(0, "end")
+            self._avisar("vbuf", "write: %d bytes gravados no buffer" % n)
+        self._atualizar_vbuf()
+
+    def _vbuf_ler(self):
+        ok, dados = self._executar("vbuf", "read", self.vbuf.ler)
+        if ok:
+            self._mostrar_conteudo(dados)
+            self._avisar("vbuf", "read: %d bytes lidos até o EOF" % len(dados))
+        self._atualizar_vbuf()
+
+    def _vbuf_reset(self):
+        ok, _ = self._executar("vbuf", "RESET", self.vbuf.reset)
+        if ok:
+            self._avisar("vbuf", "RESET: buffer limpo")
+        self._atualizar_vbuf()
+
+    # ---------------------------------------------------------------- vmouse
 
     def _atualizar_mouse(self):
         if not self.mouse.existe():
-            if self.ok["vmouse"]:
-                self._registrar("painel", "/dev/vmouse removido (daemon encerrado)")
-            self._sem_daemon("vmouse", self.q_mouse)
+            self._sem_daemon("vmouse")
             self.tela.indisponivel("daemon parado")
+            self.real.set(False)
             return
         try:
             e = self.mouse.estado()
         except OSError as exc:
-            self._sem_daemon("vmouse", self.q_mouse, exc)
+            self._sem_daemon("vmouse", exc)
             self.tela.indisponivel("sem acesso ao /dev/vmouse")
             return
         if not self.ok["vmouse"]:
             self.ok["vmouse"] = True
             self.tela.limpar_rastro()
             self._atualizar_infos(("vmouse",))
+
         self._ultimo_mouse = e
         self.tela.mostrar(e["x"], e["y"], e["botoes"])
-        self.v_pos.set("%d, %d" % (e["x"], e["y"]))
-        self.v_botao.set("pressionado" if e["botoes"] else "solto")
-        self.v_modo_mouse.set(MODOS_MOUSE[e["modo"]] if e["modo"] in (0, 1) else str(e["modo"]))
-        self.v_gerados.set(str(e["gerados"]))
-        self.v_lidos.set(str(e["lidos"]))
-        self.v_descartados.set(str(e["descartados"]))
-        self.texto_fila.configure(text="fila %d/%d" % (e["fila"], VMOUSE_FILA))
+        self.texto_fila.configure(text="fila %d/%d · descartados %d" % (
+            e["fila"], VMOUSE_FILA, e["descartados"]))
         self.barra_fila.configure(value=e["fila"])
-        self.botao_pausa.configure(text="▶  Retomar" if e["modo"] == 0 else "⏸  Pausar")
+        self.botao_pausa.configure(text="Retomar" if e["modo"] == 0 else "Pausar")
+        self.real.set(bool(e["ponteiro_real"]))
 
         if self.capturar.get():
             try:
                 eventos = self.mouse.ler_eventos()
             except OSError as exc:
-                self._registrar("painel", "read do vmouse: %s" % descrever_erro(exc), "ERRO")
+                self._avisar("vmouse", "read: %s" % descrever_erro(exc), erro=True)
                 self.capturar.set(False)
                 return
             for evento in eventos:
                 self.lista.insert("end", descrever_evento(evento))
-            excesso = self.lista.size() - 400
+            excesso = self.lista.size() - 200
             if excesso > 0:
                 self.lista.delete(0, excesso - 1)
             if eventos:
                 self.lista.see("end")
 
-    def _atualizar_infos(self, nomes=("vbuf", "vmouse")):
-        for nome in nomes:
-            if not self.ok[nome]:
-                continue
-            quadro = self.q_vbuf if nome == "vbuf" else self.q_mouse
-            try:
-                i = self.apis[nome].info()
-            except OSError as exc:
-                if exc.errno == errno.ENOTTY:
-                    quadro.mostrar("rodando", "rodando", "binário sem GET_INFO: rode make")
-                else:
-                    quadro.mostrar("aviso", "sem acesso", descrever_erro(exc))
-                continue
-            detalhe = "pid %d · ativo há %s" % (i["pid"], duracao(i["ativo_ha"]))
-            fracao = 0.0
-            if i["tempo_limite"]:
-                detalhe += " · encerra em %s" % duracao(i["tempo_restante"])
-                fracao = i["tempo_restante"] / float(i["tempo_limite"])
-            else:
-                detalhe += " · sem tempo máximo"
-            quadro.mostrar("rodando", "rodando", detalhe, fracao)
-
-    def _amostrar(self):
-        """Uma amostra por segundo para os graficos (diferenca dos contadores)."""
-        agora = time.monotonic()
-        atual = {}
-        if self.ok["vbuf"] and self._ultimo_vbuf:
-            s = self._ultimo_vbuf
-            atual["vbuf"] = (s["reads"] + s["writes"], s["ioctls"] - self.vbuf.ioctls_painel)
-        if self.ok["vmouse"] and self._ultimo_mouse:
-            e = self._ultimo_mouse
-            atual["vmouse"] = (e["gerados"], e["lidos"], e["descartados"])
-
-        for nome, grafico, n in (("vbuf", self.grafico_vbuf, 2),
-                                 ("vmouse", self.grafico_mouse, 3)):
-            anterior = self._amostra_anterior.get(nome)
-            if nome in atual and anterior is not None:
-                dt = max(agora - anterior[0], 1e-3)
-                taxas = [max(a - b, 0) / dt for a, b in zip(atual[nome], anterior[1])]
-                grafico.adicionar(*taxas)
-            else:
-                grafico.adicionar(*([0] * n))
-            self._amostra_anterior[nome] = (agora, atual[nome]) if nome in atual else None
-
-        if not self.simulado:
-            self.cuse.configure(text="/dev/cuse: %s" % (
-                "presente" if os.path.exists("/dev/cuse") else "AUSENTE (sudo modprobe cuse)"))
-
-    def _coletar_logs(self):
-        for nome, processo in self.processos.items():
-            for linha in processo.ler_log_novo():
-                self._registrar(nome, linha)
-            codigo = processo.saida_nova()
-            if codigo is not None:
-                nivel = "INFO" if codigo == 0 else "ERRO"
-                self._registrar("painel", "processo do %s terminou (código %d)" % (nome, codigo),
-                                nivel)
-                if codigo != 0 and not self.apis[nome].existe():
-                    quadro = self.q_vbuf if nome == "vbuf" else self.q_mouse
-                    quadro.mostrar("erro", "falhou", "código %d: veja o log abaixo" % codigo)
-            if processo.ajustar_permissao and self.apis[nome].existe():
-                mensagem = processo.liberar_dispositivo(self.apis[nome].caminho)
-                if mensagem:
-                    self._registrar("painel", mensagem)
-
-    # ---------------------------------------------------------------- vbuf
-
-    def _vbuf_modo(self, modo):
-        ok, _ = self._executar("SET_MODE %s" % MODOS_VBUF[modo], self.vbuf.set_mode, modo)
-        if ok:
-            self._registrar("painel", "vbuf: SET_MODE %s" % MODOS_VBUF[modo])
-        self._atualizar_vbuf()
-
-    def _vbuf_escrever(self):
-        texto = self.entrada.get()
-        if self.quebra.get():
-            texto += "\n"
-        dados = texto.encode("utf-8")
-        if not dados:
-            return
-        ok, n = self._executar("write", self.vbuf.escrever, dados)
-        if ok:
-            self._registrar("painel", "vbuf: write de %d bytes" % n)
-            self.entrada.delete(0, "end")
-            self._vbuf_ler(silencioso=True)
-        self._atualizar_vbuf()
-
-    def _vbuf_ler(self, silencioso=False):
-        ok, dados = self._executar("read", self.vbuf.ler)
-        if ok:
-            self.conteudo.configure(state="normal")
-            self.conteudo.delete("1.0", "end")
-            self.conteudo.insert("1.0", dados.decode("utf-8", "replace"))
-            self.conteudo.configure(state="disabled")
-            self.texto_lido.configure(text="%d bytes lidos até o EOF" % len(dados))
-            if not silencioso:
-                self._registrar("painel", "vbuf: read de %d bytes" % len(dados))
-        self._atualizar_vbuf()
-
-    def _vbuf_reset(self):
-        ok, _ = self._executar("VBUF_RESET", self.vbuf.reset)
-        if ok:
-            self._registrar("painel", "vbuf: RESET (buffer limpo; contadores mantidos)")
-            self.conteudo.configure(state="normal")
-            self.conteudo.delete("1.0", "end")
-            self.conteudo.configure(state="disabled")
-            self.texto_lido.configure(text="")
-        self._atualizar_vbuf()
-
-    # ---------------------------------------------------------------- vmouse
-
     def _mouse_alternar(self):
-        atual = self._ultimo_mouse["modo"] if self._ultimo_mouse else 1
-        novo = 0 if atual == 1 else 1
-        ok, _ = self._executar("VMOUSE_SET_MODE", self.mouse.set_mode, novo)
+        novo = 1 if self._ultimo_mouse and self._ultimo_mouse["modo"] == 0 else 0
+        ok, _ = self._executar("vmouse", "SET_MODE", self.mouse.set_mode, novo)
         if ok:
-            self._registrar("painel", "vmouse: modo %s" % MODOS_MOUSE[novo])
+            self._avisar("vmouse", "gerador automático %s" % ("ligado" if novo else "pausado"))
 
     def _mouse_reset(self):
-        ok, _ = self._executar("VMOUSE_RESET", self.mouse.reset)
+        ok, _ = self._executar("vmouse", "RESET", self.mouse.reset)
         if ok:
             self.tela.limpar_rastro()
-            self._registrar("painel", "vmouse: RESET (fila limpa, ponteiro no centro)")
+            self._avisar("vmouse", "RESET: fila limpa e ponteiro no centro")
 
     def _mouse_injetar(self, dx, dy, clique):
-        ok, _ = self._executar("VMOUSE_INJECT", self.mouse.injetar, dx, dy, 1 if clique else 0)
+        ok, _ = self._executar("vmouse", "INJECT", self.mouse.injetar, dx, dy, 1 if clique else 0)
         if ok and clique:
             # solta o botao depois de 120 ms, como um clique de verdade
-            self.after(120, lambda: self._executar("VMOUSE_INJECT", self.mouse.injetar, 0, 0, 0))
+            self.after(120, lambda: self._executar("vmouse", "INJECT", self.mouse.injetar, 0, 0, 0))
         return ok
 
     def _mouse_injetar_campos(self):
         try:
             dx, dy = int(self.dx.get()), int(self.dy.get())
         except ValueError:
-            messagebox.showerror("Valor inválido", "dx e dy devem ser inteiros.")
+            self._avisar("vmouse", "dx e dy devem ser números inteiros", erro=True)
             return
         if not (INT32_MIN <= dx <= INT32_MAX and INT32_MIN <= dy <= INT32_MAX):
-            messagebox.showerror("Valor inválido", "dx e dy precisam caber em int32.")
+            self._avisar("vmouse", "dx e dy precisam caber em 32 bits", erro=True)
             return
         if self._mouse_injetar(dx, dy, self.com_clique.get()):
-            self._registrar("painel", "vmouse: INJECT dx=%d dy=%d%s" % (
-                dx, dy, " + clique" if self.com_clique.get() else ""))
+            self._avisar("vmouse", "INJECT dx=%d dy=%d%s" % (
+                dx, dy, " com clique" if self.com_clique.get() else ""))
 
     def _mouse_clique_tela(self, x, y, clique):
-        if not self._ultimo_mouse:
+        if self._ultimo_mouse:
+            self._mouse_injetar(int(round(x)) - self._ultimo_mouse["x"],
+                                int(round(y)) - self._ultimo_mouse["y"], clique)
+
+    def _mouse_real(self):
+        ligar = self.real.get()
+        try:
+            self.mouse.set_real(1 if ligar else 0)
+        except OSError as exc:
+            self.real.set(not ligar)
+            if exc.errno == errno.ENOENT:
+                texto = "/dev/uinput não existe: rode sudo modprobe uinput e tente de novo"
+            else:
+                texto = "ponteiro real: %s" % descrever_erro(exc)
+            self._avisar("vmouse", texto, erro=True)
             return
-        dx = int(round(x)) - self._ultimo_mouse["x"]
-        dy = int(round(y)) - self._ultimo_mouse["y"]
-        self._mouse_injetar(dx, dy, clique)
+        if ligar:
+            self._avisar("vmouse", "ponteiro real ligado: o gerador foi pausado; Injetar e "
+                                   "cliques na tela acima movem o ponteiro do sistema")
+        else:
+            self._avisar("vmouse", "ponteiro real desligado")
 
     def _mouse_captura_mudou(self):
         if not self.capturar.get():
             self.mouse.fechar_eventos()
-            self._registrar("painel", "leitura de eventos desligada: a fila do driver vai "
-                                      "encher (256) e descartar os mais antigos")
+            self._avisar("vmouse", "leitura desligada: a fila enche até 256 e o driver "
+                                   "descarta os eventos mais antigos")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Painel gráfico do vbuf e do vmouse.")
     parser.add_argument("--simulado", action="store_true",
-                        help="não usa /dev: simula os dois daemons (para preview/prints)")
+                        help="não usa /dev: simula os dois daemons")
     parser.add_argument("--fechar-apos", type=float, default=0, metavar="S",
                         help=argparse.SUPPRESS)  # usado em testes automatizados
     args = parser.parse_args()
