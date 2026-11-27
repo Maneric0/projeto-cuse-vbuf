@@ -11,9 +11,9 @@ CFLAGS   += -std=gnu11 -Wall -Wextra -Wpedantic -Wshadow
 
 LDLIBS   = $(FUSE_LIBS) -lpthread
 
-SRC        = src/main.c src/device.c src/operations.c src/log.c
+SRC        = src/main.c src/device.c src/operations.c src/log.c src/controle.c
 OBJ        = $(SRC:.c=.o)
-MOUSE_SRC  = src/mouse_main.c src/mouse.c src/mouse_ops.c src/log.c
+MOUSE_SRC  = src/mouse_main.c src/mouse.c src/mouse_ops.c src/log.c src/controle.c
 MOUSE_OBJ  = $(MOUSE_SRC:.c=.o)
 DEP        = $(OBJ:.o=.d) $(MOUSE_OBJ:.o=.d)
 BIN        = vbuf
@@ -23,8 +23,9 @@ VMOUSE     = vmouse
 MOUSE_CLIENT = mouse_client
 UNIT_MOUSE = tests/mouse_unit
 
-.PHONY: all clean run run-mouse debug test test-unit test-unit-mouse test-mouse \
-        check helgrind valgrind valgrind-mouse install
+.PHONY: all clean start stop run run-mouse debug test test-unit test-unit-mouse \
+        test-mouse test-encerramento check helgrind valgrind valgrind-mouse install \
+        painel painel-simulado
 
 all: $(BIN) $(CLIENT) $(VMOUSE) $(MOUSE_CLIENT)
 
@@ -34,10 +35,10 @@ $(BIN): $(OBJ)
 $(VMOUSE): $(MOUSE_OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(CLIENT): tests/client.c src/ioctl_cmds.h
+$(CLIENT): tests/client.c src/ioctl_cmds.h src/daemon_info.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/client.c
 
-$(MOUSE_CLIENT): tests/mouse_client.c src/mouse_ioctl.h
+$(MOUSE_CLIENT): tests/mouse_client.c src/mouse_ioctl.h src/daemon_info.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/mouse_client.c
 
 # Testes unitarios: nao precisam de CUSE nem de root.
@@ -50,6 +51,15 @@ $(UNIT_MOUSE): tests/mouse_unit.c src/mouse.c src/mouse.h src/mouse_ioctl.h
 %.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 
+# Sobe vbuf e vmouse em segundo plano (como root); TEMPO em segundos, 0 = sem limite.
+TEMPO ?= 1800
+
+start: all
+	bash scripts/start_daemons.sh $(TEMPO)
+
+stop:
+	bash scripts/cleanup.sh
+
 run: $(BIN)
 	sudo ./$(BIN) -f
 
@@ -60,7 +70,7 @@ debug: $(BIN)
 	sudo ./$(BIN) -f -d
 
 test: all
-	./scripts/run_tests.sh
+	bash scripts/run_tests.sh
 
 test-unit: $(UNIT)
 	./$(UNIT)
@@ -69,10 +79,22 @@ test-unit-mouse: $(UNIT_MOUSE)
 	./$(UNIT_MOUSE)
 
 test-mouse: all $(UNIT_MOUSE)
-	./scripts/run_mouse_tests.sh
+	bash scripts/run_mouse_tests.sh
+
+# Sobe e derruba os daemons (como root, com os daemons parados).
+test-encerramento: all
+	bash scripts/test_encerramento.sh
+
+# Interface grafica (Python 3 + Tkinter).
+painel: all
+	bash scripts/painel.sh
+
+painel-simulado:
+	python3 ui/painel.py --simulado
 
 check:
 	cppcheck --enable=warning,style,performance --std=c11 -Isrc src tests
+	python3 -m py_compile ui/painel.py
 
 helgrind: $(UNIT) $(UNIT_MOUSE)
 	valgrind --tool=helgrind --error-exitcode=1 ./$(UNIT)
