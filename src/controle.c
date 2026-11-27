@@ -162,18 +162,18 @@ void controle_info(struct vdaemon_info *info)
     pthread_mutex_unlock(&g_lock);
 }
 
-int controle_autorizar_encerramento(fuse_req_t req)
+int controle_autorizar(fuse_req_t req, const char *acao)
 {
     const struct fuse_ctx *ctx = fuse_req_ctx(req);
     unsigned int uid = ctx != NULL ? (unsigned int)ctx->uid : (unsigned int)-1;
     int pid = ctx != NULL ? (int)ctx->pid : 0;
 
     if (uid != 0 && uid != (unsigned int)g_dono) {
-        log_aviso("SHUTDOWN negado para uid %u (pid %d)", uid, pid);
+        log_aviso("%s negado para uid %u (pid %d)", acao, uid, pid);
         return -EPERM;
     }
 
-    log_info("SHUTDOWN pedido por uid %u (pid %d)", uid, pid);
+    log_info("%s pedido por uid %u (pid %d)", acao, uid, pid);
     return 0;
 }
 

@@ -233,7 +233,7 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
         break;
     }
     case VBUF_SHUTDOWN: {
-        int resultado = controle_autorizar_encerramento(req);
+        int resultado = controle_autorizar(req, "SHUTDOWN");
         if (resultado < 0)
             device_count_error();
         responder_status(req, resultado);

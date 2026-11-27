@@ -1,11 +1,15 @@
 #ifndef VMOUSE_H
 #define VMOUSE_H
 
+#include <linux/input.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
 
 #include "mouse_ioctl.h"
+
+/* Recebe, fora do lock, os eventos de cada movimento (ponteiro real). */
+typedef void (*mouse_espelho_t)(const struct input_event *eventos, size_t n);
 
 int mouse_init(void);
 
@@ -30,5 +34,7 @@ ssize_t mouse_ler(void *destino, size_t capacidade);
 void mouse_count_open(void);
 
 void mouse_count_erro(void);
+
+void mouse_definir_espelho(mouse_espelho_t espelho);
 
 #endif

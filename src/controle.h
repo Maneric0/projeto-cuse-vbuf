@@ -22,8 +22,8 @@ void controle_iniciar(void);
 
 void controle_info(struct vdaemon_info *info);
 
-/* 0 se quem fez a requisicao pode encerrar o daemon (root ou dono), -EPERM se nao. */
-int controle_autorizar_encerramento(fuse_req_t req);
+/* 0 se quem fez a requisicao e root ou o dono do daemon, -EPERM se nao. */
+int controle_autorizar(fuse_req_t req, const char *acao);
 
 /* Envia SIGTERM ao proprio processo; o libfuse encerra o loop CUSE. */
 void controle_encerrar(void);

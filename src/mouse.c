@@ -7,6 +7,7 @@
 #include <time.h>
 
 #define PASSO_PIXELS 4
+#define LOTE_MAX 4  /* REL_X, REL_Y, BTN_LEFT e SYN_REPORT */
 
 typedef struct {
     struct input_event fila[VMOUSE_FILA];
@@ -25,6 +26,10 @@ typedef struct {
     int gerador_ativo;
     pthread_t gerador;
     pthread_mutex_t lock;
+
+    struct input_event lote[LOTE_MAX];
+    size_t lote_n;
+    mouse_espelho_t espelho;
 
     uint64_t gerados;
     uint64_t lidos;
@@ -78,6 +83,26 @@ static void enfileirar_locked(uint16_t tipo, uint16_t codigo, int32_t valor)
     g_mouse.fim = (g_mouse.fim + 1) % VMOUSE_FILA;
     g_mouse.count++;
     g_mouse.gerados++;
+
+    if (g_mouse.lote_n < LOTE_MAX)
+        g_mouse.lote[g_mouse.lote_n++] = *evento;
+}
+
+/* Copia os eventos do ultimo movimento; o envio ao espelho e feito sem o lock. */
+static size_t pegar_lote_locked(struct input_event *copia, mouse_espelho_t *espelho)
+{
+    size_t n = g_mouse.lote_n;
+
+    memcpy(copia, g_mouse.lote, n * sizeof(copia[0]));
+    g_mouse.lote_n = 0;
+    *espelho = g_mouse.espelho;
+    return n;
+}
+
+static void espelhar(mouse_espelho_t espelho, const struct input_event *lote, size_t n)
+{
+    if (espelho != NULL && n > 0)
+        espelho(lote, n);
 }
 
 static int mover_locked(int dx, int dy)
@@ -157,6 +182,10 @@ static void *thread_gerador(void *arg)
     pausa.tv_nsec = VMOUSE_INTERVALO_MS * 1000000L;
 
     for (;;) {
+        struct input_event lote[LOTE_MAX];
+        mouse_espelho_t espelho = NULL;
+        size_t n = 0;
+
         nanosleep(&pausa, NULL);
 
         pthread_mutex_lock(&g_mouse.lock);
@@ -164,9 +193,13 @@ static void *thread_gerador(void *arg)
             pthread_mutex_unlock(&g_mouse.lock);
             break;
         }
-        if (g_mouse.modo == VMOUSE_ATIVO)
+        if (g_mouse.modo == VMOUSE_ATIVO) {
             gerar_tick_locked();
+            n = pegar_lote_locked(lote, &espelho);
+        }
         pthread_mutex_unlock(&g_mouse.lock);
+
+        espelhar(espelho, lote, n);
     }
     return NULL;
 }
@@ -252,6 +285,9 @@ void mouse_reset(void)
 
 int mouse_injetar(const struct vmouse_evento *evento)
 {
+    struct input_event lote[LOTE_MAX];
+    mouse_espelho_t espelho;
+    size_t n;
     int mudou;
 
     if (evento == NULL || evento->botao < 0 || evento->botao > 1)
@@ -262,8 +298,10 @@ int mouse_injetar(const struct vmouse_evento *evento)
     mudou |= botao_locked(evento->botao);
     if (mudou)
         enfileirar_locked(EV_SYN, SYN_REPORT, 0);
+    n = pegar_lote_locked(lote, &espelho);
     pthread_mutex_unlock(&g_mouse.lock);
 
+    espelhar(espelho, lote, n);
     return 0;
 }
 
@@ -275,7 +313,7 @@ void mouse_get_state(struct vmouse_estado *estado)
     estado->botoes = g_mouse.botoes;
     estado->modo = (int32_t)g_mouse.modo;
     estado->fila = (uint32_t)g_mouse.count;
-    estado->reservado = 0;
+    estado->ponteiro_real = g_mouse.espelho != NULL;
     estado->gerados = g_mouse.gerados;
     estado->lidos = g_mouse.lidos;
     estado->descartados = g_mouse.descartados;
@@ -322,5 +360,12 @@ void mouse_count_erro(void)
 {
     pthread_mutex_lock(&g_mouse.lock);
     g_mouse.erros++;
+    pthread_mutex_unlock(&g_mouse.lock);
+}
+
+void mouse_definir_espelho(mouse_espelho_t espelho)
+{
+    pthread_mutex_lock(&g_mouse.lock);
+    g_mouse.espelho = espelho;
     pthread_mutex_unlock(&g_mouse.lock);
 }

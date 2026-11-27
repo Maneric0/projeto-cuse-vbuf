@@ -28,6 +28,17 @@ static void dormir_ms(long ms)
     nanosleep(&pausa, NULL);
 }
 
+static struct input_event g_espelhados[16];
+static size_t g_n_espelhados;
+
+static void espelho_teste(const struct input_event *eventos, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n && g_n_espelhados < 16; i++)
+        g_espelhados[g_n_espelhados++] = eventos[i];
+}
+
 static struct vmouse_evento pedido(int dx, int dy, int botao)
 {
     struct vmouse_evento evento;
@@ -156,6 +167,27 @@ int main(void)
     printf("== consistencia dos contadores ==\n");
     verifica(depois.gerados == depois.lidos + depois.fila + depois.descartados,
              "gerados = lidos + fila + descartados");
+
+    printf("== espelho (ponteiro real) ==\n");
+    mouse_reset();
+    mouse_definir_espelho(espelho_teste);
+    mouse_get_state(&depois);
+    verifica(depois.ponteiro_real == 1, "estado indica ponteiro real");
+    evento = pedido(7, -3, 1);
+    mouse_injetar(&evento);
+    verifica(g_n_espelhados == 4 && g_espelhados[0].code == REL_X &&
+                 g_espelhados[0].value == 7 && g_espelhados[1].code == REL_Y &&
+                 g_espelhados[2].code == BTN_LEFT && g_espelhados[3].type == EV_SYN,
+             "espelho recebe REL_X, REL_Y, BTN_LEFT e SYN");
+    bytes = mouse_ler(eventos, sizeof(eventos));
+    verifica(bytes == 4 * (ssize_t)sizeof(eventos[0]), "a fila recebe os mesmos 4 eventos");
+    mouse_definir_espelho(NULL);
+    g_n_espelhados = 0;
+    evento = pedido(1, 0, 0);
+    mouse_injetar(&evento);
+    mouse_get_state(&depois);
+    verifica(g_n_espelhados == 0, "sem espelho nada e enviado");
+    verifica(depois.ponteiro_real == 0, "estado indica ponteiro real desligado");
 
     printf("== gerador automatico ==\n");
     mouse_reset();

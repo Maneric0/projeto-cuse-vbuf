@@ -81,6 +81,21 @@ espera_igual "reset fila" "$(campo fila)" "0"
 
 espera_erro "ioctl desconhecido" "inappropriate ioctl" "$CLIENT_MOUSE" invalido
 espera_erro "modo invalido (5)" "invalid argument" "$CLIENT_MOUSE" mode 5
+espera_erro "ponteiro real invalido (2)" "invalid argument" "$CLIENT_MOUSE" real 2
+
+nome_uinput='N: Name="vmouse (CUSE)"'
+if [ -c /dev/uinput ] && "$CLIENT_MOUSE" real 1 > /dev/null 2>&1; then
+    estado=$("$CLIENT_MOUSE" state)
+    espera_igual "ponteiro real ligado" "$(campo real)" "1"
+    espera_igual "ponteiro real pausa o gerador" "$(campo modo)" "PAUSADO"
+    espera_igual "mouse criado no subsistema de entrada"         "$(grep -c "$nome_uinput" /proc/bus/input/devices)" "1"
+    "$CLIENT_MOUSE" inject 5 0 > /dev/null
+    espera_igual "o read continua recebendo os eventos"         "$("$CLIENT_MOUSE" dump 2 | grep -c '^type=2 code=0 value=5$')" "1"
+    espera_sucesso "ponteiro real desligado" "$CLIENT_MOUSE" real 0
+    espera_igual "mouse removido do subsistema de entrada"         "$(grep -c "$nome_uinput" /proc/bus/input/devices)" "0"
+else
+    echo "  [PULADO] ponteiro real: /dev/uinput ausente ou usuario nao e o dono do daemon"
+fi
 
 "$CLIENT_MOUSE" resume > /dev/null
 

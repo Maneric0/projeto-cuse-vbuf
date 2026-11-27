@@ -16,6 +16,7 @@ esac
 
 make -s all || exit 1
 [ -c /dev/cuse ] || modprobe cuse || { echo "ERRO: modulo cuse indisponivel"; exit 1; }
+[ -c /dev/uinput ] || modprobe uinput 2> /dev/null  # opcional: ponteiro real do vmouse
 
 for d in vbuf vmouse; do
     if [ -e "/dev/$d" ]; then

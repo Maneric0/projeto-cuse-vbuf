@@ -2,6 +2,7 @@
 #include "controle.h"
 #include "log.h"
 #include "mouse.h"
+#include "ponteiro.h"
 
 #include <errno.h>
 #include <linux/input.h>
@@ -31,6 +32,8 @@ static void vmouse_destroy(void *userdata)
 {
     (void)userdata;
     mouse_stop();
+    mouse_definir_espelho(NULL);
+    ponteiro_fechar();
     log_info("sessao CUSE encerrada");
 }
 
@@ -101,6 +104,8 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VMOUSE_SHUTDOWN";
     case VMOUSE_GET_INFO:
         return "VMOUSE_GET_INFO";
+    case VMOUSE_SET_REAL:
+        return "VMOUSE_SET_REAL";
     }
     return "desconhecido";
 }
@@ -135,6 +140,32 @@ static int injetar(const void *in_buf, size_t in_bufsz)
     }
     memcpy(&evento, in_buf, sizeof(evento));
     return mouse_injetar(&evento);
+}
+
+/* Liga: cria o mouse no /dev/uinput e pausa o gerador, para nao clicar sozinho na tela. */
+static int definir_ponteiro_real(fuse_req_t req, int ligar)
+{
+    int resultado = controle_autorizar(req, "VMOUSE_SET_REAL");
+
+    if (resultado < 0)
+        return resultado;
+
+    if (!ligar) {
+        mouse_definir_espelho(NULL);
+        ponteiro_fechar();
+        log_info("ponteiro real desligado");
+        return 0;
+    }
+
+    resultado = ponteiro_abrir();
+    if (resultado < 0) {
+        log_erro("ponteiro real: /dev/uinput: %s", strerror(-resultado));
+        return resultado;
+    }
+    mouse_set_mode(VMOUSE_PAUSADO);
+    mouse_definir_espelho(ponteiro_enviar);
+    log_info("ponteiro real ligado (gerador pausado)");
+    return 0;
 }
 
 static void vmouse_ioctl(fuse_req_t req, int cmd, void *arg,
@@ -192,8 +223,23 @@ static void vmouse_ioctl(fuse_req_t req, int cmd, void *arg,
         responder_dados(req, &info, sizeof(info), out_bufsz);
         break;
     }
+    case VMOUSE_SET_REAL: {
+        int ligar;
+        int resultado;
+        if (in_bufsz != sizeof(ligar)) {
+            mouse_count_erro();
+            fuse_reply_err(req, EINVAL);
+            break;
+        }
+        memcpy(&ligar, in_buf, sizeof(ligar));
+        resultado = (ligar == 0 || ligar == 1) ? definir_ponteiro_real(req, ligar) : -EINVAL;
+        if (resultado < 0)
+            mouse_count_erro();
+        responder_status(req, resultado);
+        break;
+    }
     case VMOUSE_SHUTDOWN: {
-        int resultado = controle_autorizar_encerramento(req);
+        int resultado = controle_autorizar(req, "SHUTDOWN");
         if (resultado < 0)
             mouse_count_erro();
         responder_status(req, resultado);
