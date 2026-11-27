@@ -92,5 +92,4 @@ type=0 code=0 value=0      # EV_SYN SYN_REPORT
   (`cuse_lowlevel_main`, `cuse_lowlevel_ops`, `fuse_reply_*`) é a mesma desde a série 3.0.
 - O teste de integração foi executado como root no WSL. Na VM, o `scripts/setup_env.sh`
   instala as regras udev que deixam `/dev/vbuf` e `/dev/vmouse` com modo `0666`.
-- Os logs brutos ficaram fora do repositório (`wsl-out/` no workspace do agente); os
-  trechos relevantes estão reproduzidos acima.
+- Os logs brutos não foram versionados; os trechos relevantes estão reproduzidos acima.
