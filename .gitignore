@@ -6,6 +6,7 @@ client
 mouse_client
 tests/device_unit
 tests/mouse_unit
+tests/bench
 build/
 *.swp
 core

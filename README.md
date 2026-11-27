@@ -185,6 +185,7 @@ Saída esperada:
 | `make test-encerramento` | SHUTDOWN, tempo máximo e daemon em segundo plano (daemons **parados**) |
 | `make painel` | painel gráfico |
 | `make helgrind` / `make check` | detecção de condições de corrida / análise estática |
+| `make bench` | latência de cada operação (daemons ativos); amostras em `docs/metricas.csv` |
 | `make run` / `make debug` | vbuf em primeiro plano neste terminal (`debug` mostra cada requisição) |
 
 ### Clientes de linha de comando

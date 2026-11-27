@@ -22,10 +22,11 @@ UNIT       = tests/device_unit
 VMOUSE     = vmouse
 MOUSE_CLIENT = mouse_client
 UNIT_MOUSE = tests/mouse_unit
+BENCH      = tests/bench
 
 .PHONY: all clean start stop run run-mouse debug test test-unit test-unit-mouse \
         test-mouse test-encerramento check helgrind valgrind valgrind-mouse install \
-        painel painel-simulado
+        painel painel-simulado bench
 
 all: $(BIN) $(CLIENT) $(VMOUSE) $(MOUSE_CLIENT)
 
@@ -47,6 +48,9 @@ $(UNIT): tests/device_unit.c src/device.c src/device.h src/ioctl_cmds.h
 
 $(UNIT_MOUSE): tests/mouse_unit.c src/mouse.c src/mouse.h src/mouse_ioctl.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/mouse_unit.c src/mouse.c -lpthread
+
+$(BENCH): tests/bench.c src/ioctl_cmds.h src/mouse_ioctl.h src/daemon_info.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/bench.c
 
 %.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
@@ -85,6 +89,10 @@ test-mouse: all $(UNIT_MOUSE)
 test-encerramento: all
 	bash scripts/test_encerramento.sh
 
+# Latencia por operacao (daemons ativos); amostras em docs/metricas.csv.
+bench: $(BENCH)
+	./$(BENCH) docs/metricas.csv
+
 # Interface grafica (Python 3 + Tkinter).
 painel: all
 	bash scripts/painel.sh
@@ -111,6 +119,6 @@ install: $(BIN) $(VMOUSE)
 	install -m 0755 $(VMOUSE) /usr/local/bin/$(VMOUSE)
 
 clean:
-	rm -f $(OBJ) $(MOUSE_OBJ) $(DEP) $(BIN) $(CLIENT) $(UNIT) $(VMOUSE) $(MOUSE_CLIENT) $(UNIT_MOUSE)
+	rm -f $(OBJ) $(MOUSE_OBJ) $(DEP) $(BIN) $(CLIENT) $(UNIT) $(VMOUSE) $(MOUSE_CLIENT) $(UNIT_MOUSE) $(BENCH)
 
 -include $(DEP)
