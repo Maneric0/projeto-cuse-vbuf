@@ -1,5 +1,8 @@
 # Validação automatizada (WSL2) — 18–19/11/2026
 
+> Registro histórico. As alterações de 26/11/2026 (encerramento controlado, painel e
+> correções do mouse) ainda não foram executadas; ver `docs/testes.md`, seção 5.
+
 Enquanto a VM oficial (Ubuntu 22.04, libfuse 3.10.5) não estava disponível, a validação
 foi executada no **WSL2 Ubuntu 26.04** (kernel 6.18, gcc 15.2, libfuse 3.18.2), que expõe
 `/dev/cuse`. O código usa apenas APIs estáveis do libfuse 3, mas a repetição na VM segue

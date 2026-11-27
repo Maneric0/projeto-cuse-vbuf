@@ -62,6 +62,9 @@ leitura), que é o que importa para demonstrar o caminho syscall → driver → 
 ```
 
 - **Thread geradora**: simula o "hardware" produzindo `EV_REL`/`EV_KEY`/`EV_SYN`.
+  É criada no callback `init` do CUSE (e encerrada no `destroy`), não no `main`: sem
+  `-f`, o `cuse_lowlevel_main` faz `fork` para virar daemon, e uma thread criada antes
+  disso não existiria no processo filho.
 - **Fila circular**: desacopla a taxa de geração da taxa de leitura. Se encher, o evento
   mais antigo é descartado (movimento recente vale mais).
 - **ioctl**: permite pausar/retomar o gerador, injetar um movimento/clique e consultar
@@ -109,49 +112,50 @@ Um clique gera `EV_KEY BTN_LEFT 1` (ou 0) seguido de `EV_SYN`. O `SYN_REPORT` de
 | `VMOUSE_GET_MODE` | saída | `int` | modo atual |
 | `VMOUSE_RESET` | — | — | limpa a fila, recentraliza e solta os botões |
 | `VMOUSE_INJECT` | entrada | `struct vmouse_evento` (16 bytes) | injeta `dx`, `dy` e botão |
+| `VMOUSE_SHUTDOWN` | — | — | encerra o daemon (ver `especificacao.md`, seção 3) |
+| `VMOUSE_GET_INFO` | saída | `struct vdaemon_info` (24 bytes) | pid, tempo ativo e tempo restante |
 | outro | — | — | `ENOTTY` |
 
 `VMOUSE_INJECT` é o equivalente ao "hardware" enviando um movimento: o daemon aplica o
-deslocamento, limita à área 800×600 e enfileira os eventos correspondentes.
+deslocamento, limita à área 800×600 e enfileira os eventos correspondentes. A soma é
+feita em 64 bits, então valores extremos (`INT_MAX`) apenas levam o ponteiro à borda.
 
 ## 5. Como rodar
 
-```bash
-make                     # compila vbuf, vmouse, client e mouse_client
-make run-mouse           # terminal 1: sudo ./vmouse -f
+Como root, na pasta do projeto (passo a passo completo no `README.md`):
 
-# terminal 2
-./mouse_client           # visualização ao vivo (40x15) por tempo indeterminado
-./mouse_client 5         # 5 segundos
-./mouse_client state     # x=... y=... botoes=... modo=... fila=... contadores
+```bash
+make start                       # sobe vbuf e vmouse
+./mouse_client view 10           # visualização ao vivo (40x15) por 10 s
+./mouse_client state             # x=... y=... botoes=... modo=... fila=... contadores
 ./mouse_client pause
 ./mouse_client inject 20 -10 1   # move e clica
 ./mouse_client dump 6            # type=... code=... value=...
 ./mouse_client resume
-make test-mouse          # unitário + integração (com o daemon rodando)
+make test-mouse                  # unitário + integração
+make stop
 ```
 
-Os testes de integração do mouse são pulados automaticamente quando `/dev/vmouse` não
-existe, para que `make test` continue funcionando só com o `vbuf`.
+Os testes de integração do mouse são pulados quando `/dev/vmouse` não existe, para que
+`make test` funcione também só com o `vbuf`.
 
 ## 6. Testes
 
 | Camada | Arquivo | Cobre |
 |---|---|---|
-| Unitário | `tests/mouse_unit.c` | fila, injeção, botões, limites, overflow, modo, thread geradora, consistência dos contadores |
+| Unitário | `tests/mouse_unit.c` | fila, injeção, botões, limites (inclusive `INT_MAX`/`INT_MIN`), overflow, modo, thread geradora, consistência dos contadores |
 | Integração | `tests/test_mouse.sh` | estado, injeção, leitura de eventos, pausa/retomada, reset, ioctls inválidos |
+| Ciclo de vida | `scripts/test_encerramento.sh` | gerador ativo com o daemon em segundo plano, `SHUTDOWN` |
 | Concorrência | `make helgrind` | corrida entre gerador, leitura e ioctls |
 
-Resultados da execução no WSL: `docs/validacao_wsl.md`.
-
-## 7. Limitações e extensões
+## 7. Limitações
 
 - Sem `poll`/`select`; leitura é não bloqueante com `EAGAIN`.
-- Área fixa 800×600 e apenas o botão esquerdo (dá para acrescentar direito/meio e
-  `REL_WHEEL` no mesmo modelo).
-- Um dispositivo por daemon; para vários, um processo por `DEVNAME`.
+- Área fixa 800×600 e apenas o botão esquerdo.
+- Quando a fila enche, o evento mais antigo é descartado sem aviso; o evdev real emite
+  `SYN_DROPPED` para o leitor saber que perdeu parte de um pacote.
+- Um dispositivo por daemon.
 - Não integra com X11/libinput (exigiria `uinput` ou módulo de kernel).
-- Métricas de latência do mouse podem entrar no `docs/metricas.csv` da Sprint 4.
 
 ## 8. O que o recurso demonstra na disciplina
 

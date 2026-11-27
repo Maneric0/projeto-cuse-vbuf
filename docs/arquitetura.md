@@ -1,8 +1,8 @@
-# Arquitetura do vbuf
+# Arquitetura
 
-Documento de arquitetura do driver de caractere virtual `/dev/vbuf`, implementado em
-espaço de usuário com CUSE (libfuse3). Complementa `docs/especificacao.md` (contrato do
-dispositivo) e `docs/testes.md` (como validar).
+Como os drivers `/dev/vbuf` e `/dev/vmouse` funcionam por dentro. O contrato visível às
+aplicações (operações, ioctls, erros) está em [`especificacao.md`](especificacao.md); o
+mouse, em [`mouse.md`](mouse.md).
 
 ## 1. Visão geral
 
@@ -44,15 +44,17 @@ Consequências dessa divisão:
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `src/main.c` | Ajusta o log, registra `DEVNAME=vbuf` em `struct cuse_info` e entra no loop CUSE com `cuse_lowlevel_main`. |
-| `src/operations.c` | Callbacks `vbuf_init/open/read/write/release/ioctl/destroy`. Só traduz protocolo ↔ dispositivo; não guarda estado próprio (exceto o cursor em `fi->fh`). |
-| `src/device.c` | Fonte única de verdade: buffer, tamanho, modo, estatísticas e mutex. Toda validação de limites/modo acontece aqui. |
-| `src/device.h` | API interna do dispositivo, usada por `operations.c` e pelo teste unitário. |
-| `src/ioctl_cmds.h` | Contrato público: `VBUF_*`, `struct vbuf_stats`, `vbuf_modo_t`. Compartilhado entre daemon e cliente. |
-| `src/log.c` | Logging em níveis com timestamp (`VBUF_LOG`), sem dependência do libfuse. |
-| `tests/client.c` | Cliente C: menu interativo e subcomandos (`write`, `read`, `stats`, ...). |
-| `tests/device_unit.c` | Teste unitário de `device.c` (sem CUSE, sem root), inclusive concorrência. |
-| `tests/test_*.sh` | Testes de integração contra `/dev/vbuf` real. |
+| `src/main.c` | Lê as opções, registra `DEVNAME=vbuf` em `struct cuse_info` e entra no loop CUSE (`cuse_lowlevel_main`). |
+| `src/operations.c` | Callbacks `vbuf_init/open/read/write/release/ioctl/destroy`. Só traduz protocolo ↔ dispositivo; o único estado próprio é o cursor em `fi->fh`. |
+| `src/device.[ch]` | Fonte única de verdade do vbuf: buffer, tamanho, modo, estatísticas e mutex. Toda validação acontece aqui. |
+| `src/ioctl_cmds.h` | Contrato público do vbuf (`VBUF_*`, `struct vbuf_stats`), compartilhado com o cliente. |
+| `src/mouse_main.c`, `mouse_ops.c`, `mouse.[ch]`, `mouse_ioctl.h` | Mesma divisão para o vmouse (ver `mouse.md`). |
+| `src/controle.[ch]`, `daemon_info.h` | Ciclo de vida comum aos dois daemons: opção `-t`, alarme, `SHUTDOWN` e `GET_INFO` (seção 9). |
+| `src/log.[ch]` | Log em níveis com timestamp em stderr (`VBUF_LOG`, `-d`). |
+| `tests/client.c`, `tests/mouse_client.c` | Clientes de linha de comando. |
+| `tests/*_unit.c` | Testes unitários da lógica (sem CUSE, sem root), inclusive concorrência. |
+| `tests/test_*.sh` | Testes de integração contra os dispositivos reais. |
+| `ui/painel.py` | Painel gráfico (seção 13). |
 
 ## 3. Estado do dispositivo
 
@@ -133,17 +135,8 @@ pelo kernel.
 
 ## 6. ioctl (controle do dispositivo)
 
-O canal usa `_IO`, `_IOR` e `_IOW` com magic `'V'` (ver `src/ioctl_cmds.h`):
-
-| Comando | Direção | Tamanho | Efeito |
-|---|---|---|---|
-| `VBUF_RESET` | nenhuma | 0 | zera buffer e tamanho; mantém contadores |
-| `VBUF_GET_STATS` | saída | `sizeof(struct vbuf_stats)` | copia estatísticas + tamanho + modo |
-| `VBUF_SET_MODE` | entrada | `sizeof(int)` | aplica transição validada |
-| `VBUF_GET_MODE` | saída | `sizeof(int)` | modo atual |
-| `VBUF_GET_SIZE` | saída | `sizeof(uint64_t)` | bytes ocupados |
-
-O daemon **não** habilita `CUSE_UNRESTRICTED_IOCTL` (`ci.flags` fica 0). Nesse modo o
+Os comandos usam `_IO`, `_IOR` e `_IOW` (tabela em `especificacao.md`). O daemon **não**
+habilita `CUSE_UNRESTRICTED_IOCTL` (`ci.flags` fica 0). Nesse modo o
 kernel decodifica `_IOC_DIR`/`_IOC_SIZE` e já entrega `in_buf`/`out_bufsz` prontos, sem
 permitir retry (ver `fuse_do_ioctl()` em `fs/fuse/ioctl.c`). É por isso que
 `operations.c` pode responder direto com `fuse_reply_ioctl()` e validar `out_bufsz`.
@@ -151,31 +144,14 @@ permitir retry (ver `fuse_do_ioctl()` em `fs/fuse/ioctl.c`). É por isso que
 O protocolo irrestrito (com `fuse_reply_ioctl_retry`) fica como extensão: seria
 necessário se algum comando tivesse tamanho variável ou apontadores.
 
-Respostas de erro seguem o padrão do kernel:
-
-- `ENOTTY` para comando desconhecido;
-- `EINVAL` para modo inválido ou tamanho de entrada errado;
-- `EPERM` para transição de estado proibida.
+Erros seguem o padrão do kernel: `ENOTTY` para comando desconhecido, `EINVAL` para
+argumento inválido, `EPERM` para operação não permitida.
 
 ## 7. Máquina de estados
 
-```
-               SET_MODE(1)                 SET_MODE(2)
-  OFFLINE -------------------> ONLINE <------------------> SUSPENSO
-     ^                           |        SET_MODE(1)          |
-     |       SET_MODE(0)         |                             |
-     +---------------------------+-----------------------------+
-                              SET_MODE(0)
-```
-
-| Estado | read/write | ioctl | Transições permitidas |
-|---|---|---|---|
-| OFFLINE | `-ENODEV` | todos | `ONLINE` |
-| ONLINE | funciona | todos | `OFFLINE`, `SUSPENSO` |
-| SUSPENSO | `-EAGAIN` | todos | `ONLINE`, `OFFLINE` |
-
-`OFFLINE -> SUSPENSO` é proibido (`-EPERM`): não faz sentido suspender um dispositivo que
-nunca esteve ativo. Repetir o modo atual é aceito como no-op, o que simplifica scripts de
+Diagrama e tabela de transições em `especificacao.md`. A transição é validada e aplicada
+na mesma seção crítica, em `device_set_mode`. `OFFLINE → SUSPENSO` é proibido (`EPERM`):
+não faz sentido suspender um dispositivo que nunca esteve ativo. Repetir o modo atual é aceito como no-op, o que simplifica scripts de
 teste (`client mode 1` sempre deixa o dispositivo pronto).
 
 O modo inicial é `ONLINE` para que `echo`/`cat` funcionem imediatamente após subir o
@@ -199,7 +175,32 @@ Validação: `tests/device_unit.c` exercita 8 threads escrevendo blocos de 8 byt
 verifica que nenhum bloco foi intercalado; `make helgrind` roda esse teste sob o
 Helgrind. A suite `test_stress.sh` faz o mesmo com 50 processos reais contra `/dev/vbuf`.
 
-## 9. Decisões e justificativas
+## 9. Ciclo de vida do daemon
+
+```
+main()
+  ├─ controle_configurar(): lê e remove -t de argv (o libfuse recusaria a opção)
+  ├─ device_init() / mouse_init()
+  └─ cuse_lowlevel_main()
+       ├─ fuse_daemonize(): sem -f, faz fork e o processo pai sai
+       ├─ callback init → controle_iniciar(): marca o início e arma alarm(-t)
+       │                  (vmouse: cria aqui a thread geradora)
+       ├─ loop multithread atendendo requisições
+       └─ SIGTERM/SIGINT → libfuse encerra o loop → callback destroy → /dev removido
+```
+
+- **Por que no `init` e não no `main`:** sem `-f`, o `fuse_daemonize` faz `fork` depois de
+  ler a linha de comando. Threads e alarmes criados antes do fork não existem no processo
+  filho, que é o que atende o dispositivo. Criar a thread do mouse no `main` deixava o
+  ponteiro parado quando o daemon rodava em segundo plano.
+- **Um único caminho de saída:** o alarme do `-t` e o ioctl `SHUTDOWN` apenas enviam
+  SIGTERM ao próprio processo (`kill(getpid(), SIGTERM)`, permitido dentro de um tratador
+  de sinal). O tratador instalado pelo libfuse encerra o loop como num Ctrl+C, então a
+  limpeza é sempre a mesma.
+- **`SHUTDOWN` responde antes de encerrar**, para o cliente receber sucesso. Só o root e
+  o dono (o `SUDO_UID` de quem iniciou) podem pedir; os demais recebem `EPERM`.
+
+## 10. Decisões e justificativas
 
 | Decisão | Motivo |
 |---|---|
@@ -211,17 +212,14 @@ Helgrind. A suite `test_stress.sh` faz o mesmo com 50 processos reais contra `/d
 | Logging em stderr | Não interfere no canal CUSE; `VBUF_LOG=debug` ou `-d` mostra cada requisição. |
 | Código de erro negativo na API interna | `device_*` devolve `-errno`; `operations.c` converte para a resposta FUSE. Mantém o device independente do libfuse. |
 
-## 10. Limitações e extensões
+## 11. Limitações
 
-- Capacidade fixa em tempo de compilação; poderia virar `realloc` controlado por ioctl.
-- Sem `poll`/`select` (extensão opcional citada no escopo).
-- Um único dispositivo por processo; múltiplos exigiriam um daemon por `DEVNAME` ou um
-  roteador de instâncias.
+- Capacidade fixa em tempo de compilação.
+- Sem `poll`/`select`.
+- Um único dispositivo por processo.
 - Sem persistência entre execuções (por definição).
-- Sem métricas de latência no daemon; a Sprint 4 adiciona medição por operação e exporta
-  `docs/metricas.csv`.
 
-## 11. Extensão: mouse simulado
+## 12. Extensão: mouse simulado
 
 O mesmo modelo de daemon CUSE foi reutilizado para simular um driver de mouse
 (`/dev/vmouse`), que entrega `struct input_event` no formato evdev. A diferença central é
@@ -234,10 +232,10 @@ O CUSE não registra o dispositivo no subsistema de entrada do kernel, então n�
 `/dev/input/eventN` real; o contrato observável (formato e semântica de leitura) é o mesmo.
 Detalhes, protocolo e limitações em `docs/mouse.md`.
 
-## 12. Referências internas
+## 13. Painel gráfico
 
-- `docs/especificacao.md` — contrato do dispositivo.
-- `docs/mouse.md` — extensão do mouse simulado.
-- `docs/testes.md` — matriz de testes e comandos de validação.
-- `docs/roteiro_demo.md` — roteiro de demonstração.
-- `docs/estudo_inicial.md` — fundamentação FUSE/CUSE.
+`ui/painel.py` (Python + Tkinter) é só mais um cliente: usa as mesmas syscalls
+(`open`/`read`/`write`/`ioctl`) dos clientes em C, com os códigos de ioctl e o layout das
+structs replicados dos headers. Ele mantém um descritor aberto para as consultas
+periódicas (para não inflar `open_count`) e mostra quantos ioctls do total foram dele.
+Detalhes em `docs/painel.md`.

@@ -1,161 +1,239 @@
-# vbuf e vmouse — drivers de caractere virtuais com CUSE
+# vbuf e vmouse: drivers de caractere em espaço de usuário (CUSE)
 
-Dois drivers de dispositivo de caractere implementados em **espaço de usuário** com CUSE
-(libfuse3), sem módulo de kernel:
+Dois drivers de dispositivo de caractere escritos como **processos comuns**, sem módulo de
+kernel, usando CUSE (libfuse3):
 
-- **`/dev/vbuf`** — buffer de 4096 bytes com `open`/`read`/`write`/`ioctl`/`close`,
-  máquina de estados e estatísticas;
-- **`/dev/vmouse`** — mouse simulado que entrega eventos no formato evdev
+- **`/dev/vbuf`**: buffer de 4096 bytes com `read`/`write`/`ioctl`, máquina de estados
+  (OFFLINE / ONLINE / SUSPENSO) e estatísticas;
+- **`/dev/vmouse`**: mouse simulado que entrega eventos no formato do Linux
   (`struct input_event`), com movimento automático, cliques e ioctls de controle.
 
-O kernel (módulo `cuse.ko`) encaminha cada syscall pelo canal `/dev/cuse` (protocolo FUSE)
-até o daemon correspondente, que mantém o estado do dispositivo e responde.
+O módulo `cuse.ko` do kernel recebe cada syscall feita no `/dev` e a repassa ao daemon
+correspondente, que mantém o estado do dispositivo e responde.
 
-## Status (protótipo v0.4 — Sprint 3 + extensão de mouse)
+---
 
-| Item | Situação |
+## Como executar (passo a passo)
+
+**Ambiente:** Ubuntu 22.04 (máquina virtual) com acesso à internet.
+Todos os comandos abaixo são executados **como root**, num terminal aberto conforme o passo 1.
+
+### 1. Abrir um terminal como root
+
+Abra o Terminal do Ubuntu e digite:
+
+```bash
+sudo su -
+```
+
+Digite a senha do seu usuário. O prompt passa a terminar em `#` (ex.: `root@ubuntu:~#`).
+**Todos os passos seguintes são feitos neste terminal.** Se abrir outro terminal, repita
+este passo e o `cd` do passo 2.
+
+### 2. Colocar o projeto em `/root/projeto-cuse-vbuf`
+
+Escolha **uma** opção:
+
+**A) Baixar do GitHub**
+```bash
+apt update && apt install -y git
+git clone https://github.com/Maneric0/projeto-cuse-vbuf.git /root/projeto-cuse-vbuf
+cd /root/projeto-cuse-vbuf
+```
+
+**B) Usar uma pasta já copiada para a VM** (zip extraído, pendrive, pasta compartilhada)
+```bash
+cp -r /CAMINHO/DA/PASTA/DO/PROJETO /root/projeto-cuse-vbuf
+cd /root/projeto-cuse-vbuf
+```
+
+Confira: `ls` deve mostrar `Makefile`, `README.md`, `src`, `scripts`, `tests`, `ui` e `docs`.
+
+### 3. Instalar as dependências (uma única vez)
+
+```bash
+bash scripts/setup_env.sh
+```
+
+Instala compilador, libfuse3, ferramentas de teste e Tkinter, e carrega o módulo `cuse`.
+As últimas linhas devem mostrar:
+
+```
+--- verificacao ---
+cuse                   ...          ← módulo carregado
+crw------- 1 root root 10, 203 ... /dev/cuse
+3.10.5                              ← versão da libfuse3
+```
+
+### 4. Compilar
+
+```bash
+make
+```
+
+Termina sem erros e cria quatro programas na pasta: `vbuf`, `vmouse`, `client` e
+`mouse_client`.
+
+### 5. Iniciar os dois drivers
+
+```bash
+make start
+```
+
+Saída esperada:
+
+```
+/dev/vbuf pronto (log: /tmp/vbuf.log)
+/dev/vmouse pronto (log: /tmp/vmouse.log)
+Os daemons encerram sozinhos em 1800 s. Para parar antes: make stop
+```
+
+Os daemons rodam em segundo plano e **se encerram sozinhos após 30 minutos**, para não
+ficarem rodando indefinidamente. Para outro limite: `make start TEMPO=3600`
+(`TEMPO=0` = sem limite).
+
+### 6. Usar os dispositivos
+
+**Buffer (`/dev/vbuf`)**:
+
+```bash
+echo "HELLO" > /dev/vbuf      # write
+echo "SO 2026" > /dev/vbuf    # o segundo write é acrescentado ao final
+cat /dev/vbuf                 # read: mostra HELLO e SO 2026, e termina
+./client stats                # ioctl VBUF_GET_STATS: modo, tamanho e contadores
+./client mode 2               # SUSPENSO
+cat /dev/vbuf                 # erro esperado: Resource temporarily unavailable
+./client mode 1               # volta a ONLINE
+./client                      # menu interativo (opção 0 sai)
+```
+
+**Mouse (`/dev/vmouse`)**:
+
+```bash
+./mouse_client view 10        # ponteiro se movendo no terminal por 10 s
+./mouse_client state          # x, y, botões, modo, fila e contadores
+./mouse_client pause          # congela o gerador de movimento
+./mouse_client inject 30 -20 1    # move (+30, -20) e pressiona o botão
+./mouse_client dump 4         # eventos lidos: REL_X, REL_Y, BTN_LEFT, SYN_REPORT
+./mouse_client resume
+```
+
+### 7. Rodar os testes automatizados
+
+```bash
+make test
+```
+
+Roda o teste unitário do vbuf e todas as suítes de integração contra os dispositivos
+(básico, ioctl, erros, estados, 50 escritores simultâneos e mouse). A última linha deve ser:
+
+```
+TODAS AS SUITES PASSARAM
+```
+
+### 8. Painel gráfico (opcional, precisa da área de trabalho da VM)
+
+```bash
+make painel
+```
+
+Abre uma janela que mostra o estado dos dois drivers em tempo real e permite mudar o modo,
+escrever/ler o buffer, controlar o mouse e iniciar/parar os daemons. O terminal precisa
+ter sido aberto dentro da área de trabalho da VM, não por SSH. Detalhes em
+[`docs/painel.md`](docs/painel.md).
+
+### 9. Encerrar
+
+```bash
+make stop
+```
+
+Saída esperada:
+
+```
+/dev/vbuf removido
+/dev/vmouse removido
+```
+
+### Se algo der errado
+
+| Mensagem | Solução |
 |---|---|
-| Daemon CUSE registrando `/dev/vbuf` | pronto |
-| open / read / write / release | pronto |
-| ioctl: RESET, GET_STATS, SET_MODE, GET_MODE, GET_SIZE | pronto |
-| Máquina de estados OFFLINE / ONLINE / SUSPENSO | pronto |
-| Estatísticas e thread-safety (pthread_mutex) | pronto |
-| Logging em níveis (`VBUF_LOG`, `-d`) | pronto |
-| Cliente C (menu interativo + linha de comando) | pronto |
-| Testes de integração (básico, ioctl, erros, estados, stress) | pronto |
-| Teste unitário do dispositivo, sem CUSE/root | pronto |
-| **Mouse simulado `/dev/vmouse` (eventos evdev, gerador, ioctls)** | pronto |
-| **Cliente com visualização do ponteiro no terminal** | pronto |
-| Validação automatizada (build `-Werror`, Helgrind, Valgrind) | feita no WSL2; repetir na VM |
-| Métricas de latência, diagramas, relatório e slides | Sprint 4 |
+| `Could not get lock /var/lib/dpkg/lock` | O Ubuntu está atualizando em segundo plano. Aguarde 1–2 minutos e repita o comando. |
+| `fuse3 ... not found` ou `fuse_lowlevel.h: No such file` | O passo 3 não foi concluído: `bash scripts/setup_env.sh`. |
+| `Permission denied` | O terminal não está como root: repita os passos 1 e 2. |
+| `make: *** No targets specified and no makefile found` | Você não está na pasta do projeto: `cd /root/projeto-cuse-vbuf`. |
+| `/dev/vbuf: No such file or directory` | Os daemons estão parados (ou passaram os 30 minutos): `make start`. |
+| `ERRO: /dev/vbuf nao apareceu` | Carregue o módulo e tente de novo: `modprobe cuse && make start`. |
+| `/dev/vbuf ja existe` no `make start` | Os daemons já estão rodando. Para reiniciar: `make stop && make start`. |
+| `nenhuma sessao grafica encontrada` (painel) | Abra o terminal pela área de trabalho da VM. O painel é opcional: os passos 6 e 7 cobrem as mesmas funções. |
+| `/bin/bash^M` ou `bash\r` | Arquivos com quebra de linha do Windows: `sed -i 's/\r$//' scripts/*.sh tests/*.sh`. |
 
-Validação de 18/11/2026 no WSL2 (Ubuntu 26.04, libfuse 3.18.2): build com `-Werror` sem
-warnings, 37 verificações unitárias do vbuf e 48 do mouse, 53 casos de integração do vbuf
-e 24 do mouse, Helgrind e Valgrind sem erros. Detalhes em
-[`docs/validacao_wsl.md`](docs/validacao_wsl.md). A repetição na VM oficial (Ubuntu 22.04,
-libfuse 3.10.5) fica para a Sprint 4.
+---
 
-## Como rodar (na VM Ubuntu 22.04)
+## Referência rápida
 
-```bash
-bash scripts/setup_env.sh      # uma vez: dependências + módulo cuse + regras udev
-make                           # compila vbuf, vmouse, client e mouse_client
+### Comandos do `make`
 
-# terminal 1 — driver de buffer
-make run                       # sudo ./vbuf -f   (ou: make debug, mostra o protocolo FUSE)
+| Comando | O que faz |
+|---|---|
+| `make` | compila os daemons e os clientes |
+| `make start` / `make stop` | inicia / encerra os dois daemons (`TEMPO=` define o limite em segundos) |
+| `make test` | teste unitário + todas as suítes de integração (daemons ativos) |
+| `make test-unit` / `make test-unit-mouse` | testes unitários, sem daemon e sem root |
+| `make test-mouse` | unitário + integração do mouse |
+| `make test-encerramento` | SHUTDOWN, tempo máximo e daemon em segundo plano (daemons **parados**) |
+| `make painel` | painel gráfico |
+| `make helgrind` / `make check` | detecção de condições de corrida / análise estática |
+| `make run` / `make debug` | vbuf em primeiro plano neste terminal (`debug` mostra cada requisição) |
 
-# terminal 2
-echo "HELLO" > /dev/vbuf
-cat /dev/vbuf
-./client stats
-./client                       # menu interativo
-make test-unit                 # lógica do dispositivo, sem root
-make test                      # suite completa (unitário + integração)
-```
-
-Para encerrar: `Ctrl+C` no terminal 1 (ou `bash scripts/cleanup.sh`).
-
-Log detalhado: `VBUF_LOG=debug make run`, ou `make debug` (equivalente a `-f -d`).
-
-## Driver de mouse simulado
-
-O `vmouse` faz o papel do hardware **e** do driver: uma thread gera movimento diagonal
-com ricochete e cliques, o daemon enfileira `EV_REL`/`EV_KEY`/`EV_SYN` e o cliente lê
-`struct input_event` como leria de `/dev/input/eventN`. O objetivo é demonstrar o caminho
-syscall → driver, não ler um mouse físico. Detalhes em
-[`docs/mouse.md`](docs/mouse.md).
-
-```bash
-make run-mouse                  # terminal 1: sudo ./vmouse -f
-
-# terminal 2
-./mouse_client                  # visualização 40x15 do ponteiro no terminal
-./mouse_client state            # x, y, botões, modo, fila e contadores
-./mouse_client inject 20 -10 1  # move e clica (como o "hardware" faria)
-./mouse_client dump 6           # imprime os eventos decodificados
-make test-mouse                 # unitário do mouse + integração (daemon ativo)
-```
-
-## Comandos dos clientes
+### Clientes de linha de comando
 
 ```
-./client write <texto> | read | stats | reset | mode <0|1|2> | getmode | size | invalido
+./client [write <texto> | read | stats | reset | mode <0|1|2> | getmode | size |
+          info | shutdown | invalido]          (sem argumentos: menu interativo)
 
 ./mouse_client [view [segundos] | state | pause | resume | mode <0|1> | reset |
-                inject <dx> <dy> [botao] | dump [n] | invalido]
+                inject <dx> <dy> [botao] | dump [n] | info | shutdown | invalido]
 ```
 
-## Decisões de projeto
+`info` mostra pid, tempo ativo e tempo restante do daemon; `shutdown` encerra o daemon.
 
-- **CUSE ignora o offset.** O kernel sempre envia `off = 0` para dispositivos CUSE
-  (`cuse_read_iter`/`cuse_write_iter` em `fs/fuse/cuse.c`). Por isso:
-  - cada `open` do vbuf ganha um **cursor de leitura próprio** (guardado em `fi->fh`), e o
-    `read` devolve EOF quando o cursor chega ao fim — sem isso o `cat` ficaria em loop
-    infinito;
-  - o `write` do vbuf **acrescenta** ao final do buffer (como um log); `RESET` limpa.
-- **Buffer cheio:** write que não cabe inteiro é recusado com `ENOSPC` (tudo ou nada).
-- **Modo inicial ONLINE**, para que `echo`/`cat` funcionem logo ao subir o daemon.
-- **ioctl restrito:** o kernel usa o tamanho/direção codificados em `_IOR`/`_IOW` para copiar os
-  dados, então o daemon recebe `in_buf` pronto e não precisa do protocolo de retry do modo irrestrito.
-- **Padrão de lock:** `lock → validar/copiar → unlock → fuse_reply_*`. Nenhuma resposta é enviada
-  com o mutex travado. Toda a lógica com estado fica em `device.c`/`mouse.c`; os `*_ops.c` só
-  traduzem entre o protocolo CUSE e o dispositivo.
-- O daemon é **multithread** (`cuse_lowlevel_main` sem `-s`), o que torna o mutex necessário.
-- **Mouse com fila e descarte:** a fila circular guarda 256 eventos; se encher, o mais antigo
-  é descartado (movimento recente vale mais). `read` vazio devolve `EAGAIN`; `poll` fica como
-  extensão.
+### Executar um daemon manualmente
 
-## Transições de estado (vbuf)
+```bash
+./vbuf -f            # primeiro plano; Ctrl+C encerra
+./vbuf -f -d         # com o log de cada requisição
+./vbuf -t 600        # segundo plano, encerra sozinho após 600 s
+```
 
-| De \ Para | OFFLINE | ONLINE | SUSPENSO |
-|---|---|---|---|
-| OFFLINE | — | permitido | `EPERM` |
-| ONLINE | permitido | — | permitido |
-| SUSPENSO | permitido | permitido | — |
+As mesmas opções valem para o `./vmouse`. O encerramento ocorre por `Ctrl+C`, SIGTERM, ioctl
+`SHUTDOWN` (`./client shutdown`) ou pelo tempo máximo (`-t`). Em todos os casos o
+`/dev` correspondente é removido.
 
-read/write: ONLINE funciona; OFFLINE → `ENODEV`; SUSPENSO → `EAGAIN`. ioctl funciona em qualquer modo.
-O mouse tem dois modos simples: `ATIVO` (gerador ligado) e `PAUSADO`.
-
-## Testes
-
-| Alvo | O que faz |
-|---|---|
-| `make test-unit` | `src/device.c` + `tests/device_unit.c`: buffer, modos, estatísticas e 8 threads escritoras |
-| `make test-unit-mouse` | `src/mouse.c` + `tests/mouse_unit.c`: fila, injeção, botões, overflow e thread geradora |
-| `make test` | unitário do vbuf + suites shell contra `/dev/vbuf` (e do mouse, se `/dev/vmouse` existir) |
-| `make test-mouse` | unitário do mouse + suites contra `/dev/vmouse` |
-| `make helgrind` | roda os dois testes unitários sob `valgrind --tool=helgrind` |
-| `make valgrind` / `make valgrind-mouse` | sobe o daemon correspondente sob `valgrind --leak-check=full` |
-| `make check` | `cppcheck` em `src/` e `tests/` |
-
-Detalhes dos casos e evidências: `docs/testes.md`.
+---
 
 ## Estrutura
 
 ```
-src/ioctl_cmds.h     interface pública do vbuf (comandos ioctl, stats, modos)
-src/device.[ch]      estado do buffer, mutex, máquina de estados
-src/operations.[ch]  callbacks CUSE do vbuf
-src/mouse_ioctl.h    interface pública do mouse (estado, injeção, ioctls)
-src/mouse.[ch]       fila circular, posição, botões e thread geradora
-src/mouse_ops.[ch]   callbacks CUSE do mouse
-src/log.[ch]         logging em níveis com timestamp
-src/main.c           registro do /dev/vbuf e loop CUSE
-src/mouse_main.c     registro do /dev/vmouse e loop CUSE
-tests/client.c       cliente do vbuf (menu + linha de comando)
-tests/mouse_client.c cliente do mouse (visualização + eventos + injeção)
-tests/device_unit.c  teste unitário do vbuf (sem CUSE, sem root)
-tests/mouse_unit.c   teste unitário do mouse (sem CUSE, sem root)
-tests/test_*.sh      suites de integração
-scripts/             setup, execução, testes e limpeza
-docs/                especificação, estudo inicial, setup, arquitetura, mouse, testes,
-                     validação no WSL e registros das sprints
+src/        daemons: vbuf (main.c, operations.c, device.c), vmouse (mouse_main.c,
+            mouse_ops.c, mouse.c) e código comum (controle.c, log.c, headers de ioctl)
+tests/      clientes C, testes unitários e suítes de integração (test_*.sh)
+ui/         painel gráfico (painel.py)
+scripts/    preparação do ambiente, start/stop dos daemons e execução dos testes
+docs/       documentação técnica
 ```
 
-## Próximos passos (Sprint 4)
+## Documentação
 
-- medir latência de cada operação e gerar `docs/metricas.csv`;
-- capturar `strace` em `docs/traces/strace_client.txt`;
-- exportar diagramas (camadas, write, ioctl, estados, mouse) em PNG;
-- escrever o relatório técnico (10–15 páginas) e os slides;
-- ensaiar a demonstração (`docs/roteiro_demo.md`).
+| Documento | Conteúdo |
+|---|---|
+| [`docs/especificacao.md`](docs/especificacao.md) | contrato dos dispositivos: operações, ioctls, erros e estados |
+| [`docs/arquitetura.md`](docs/arquitetura.md) | como funciona por dentro: camadas, fluxos, concorrência e ciclo de vida |
+| [`docs/mouse.md`](docs/mouse.md) | driver de mouse simulado e o formato evdev |
+| [`docs/painel.md`](docs/painel.md) | painel gráfico |
+| [`docs/testes.md`](docs/testes.md) | matriz de testes e como validar |
+| [`docs/roteiro_demo.md`](docs/roteiro_demo.md) | roteiro da apresentação |
+| [`docs/estudo_inicial.md`](docs/estudo_inicial.md) | fundamentos de FUSE/CUSE |
+| [`docs/setup.md`](docs/setup.md) | como importar a VM Ubuntu 22.04 no VirtualBox |
+| `docs/sprint*.md`, [`docs/validacao_wsl.md`](docs/validacao_wsl.md) | registros das sprints e evidências |
