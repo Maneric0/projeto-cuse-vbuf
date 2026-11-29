@@ -77,7 +77,7 @@ static int cmd_real(int ligar)
 {
     if (executar_ioctl(VMOUSE_SET_REAL, &ligar, "VMOUSE_SET_REAL"))
         return 1;
-    printf("ponteiro real %s\n", ligar ? "ligado (gerador pausado)" : "desligado");
+    printf("ponteiro real %s\n", ligar ? "ligado (Ctrl+C no teclado desliga)" : "desligado");
     return 0;
 }
 

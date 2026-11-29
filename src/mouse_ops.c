@@ -3,6 +3,7 @@
 #include "log.h"
 #include "mouse.h"
 #include "ponteiro.h"
+#include "teclado.h"
 
 #include <errno.h>
 #include <linux/input.h>
@@ -32,6 +33,7 @@ static void vmouse_destroy(void *userdata)
 {
     (void)userdata;
     mouse_stop();
+    teclado_parar();
     mouse_definir_espelho(NULL);
     ponteiro_fechar();
     log_info("sessao CUSE encerrada");
@@ -142,7 +144,20 @@ static int injetar(const void *in_buf, size_t in_bufsz)
     return mouse_injetar(&evento);
 }
 
-/* Liga: cria o mouse no /dev/uinput e pausa o gerador, para nao clicar sozinho na tela. */
+static void desligar_ponteiro_real(void)
+{
+    mouse_definir_espelho(NULL);
+    ponteiro_fechar();
+}
+
+/* Roda na thread do teclado: por isso nao chama teclado_parar. */
+static void ao_ctrl_c(void)
+{
+    desligar_ponteiro_real();
+    log_info("Ctrl+C no teclado: ponteiro real desligado");
+}
+
+/* Liga: cria o mouse no /dev/uinput, que passa a seguir a posicao do vmouse. */
 static int definir_ponteiro_real(fuse_req_t req, int ligar)
 {
     int resultado = controle_autorizar(req, "VMOUSE_SET_REAL");
@@ -151,20 +166,22 @@ static int definir_ponteiro_real(fuse_req_t req, int ligar)
         return resultado;
 
     if (!ligar) {
-        mouse_definir_espelho(NULL);
-        ponteiro_fechar();
+        teclado_parar();
+        desligar_ponteiro_real();
         log_info("ponteiro real desligado");
         return 0;
     }
 
-    resultado = ponteiro_abrir();
+    resultado = ponteiro_abrir(VMOUSE_LARGURA, VMOUSE_ALTURA);
     if (resultado < 0) {
         log_erro("ponteiro real: /dev/uinput: %s", strerror(-resultado));
         return resultado;
     }
-    mouse_set_mode(VMOUSE_PAUSADO);
     mouse_definir_espelho(ponteiro_enviar);
-    log_info("ponteiro real ligado (gerador pausado)");
+    if (teclado_iniciar(ao_ctrl_c) > 0)
+        log_info("ponteiro real ligado (Ctrl+C no teclado desliga)");
+    else
+        log_aviso("ponteiro real ligado; nenhum teclado em /dev/input, desligue com real 0");
     return 0;
 }
 

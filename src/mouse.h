@@ -8,8 +8,12 @@
 
 #include "mouse_ioctl.h"
 
-/* Recebe, fora do lock, os eventos de cada movimento (ponteiro real). */
-typedef void (*mouse_espelho_t)(const struct input_event *eventos, size_t n);
+/*
+ * Ponteiro real: recebe, fora do lock, a posicao (x, y) depois de cada mudanca.
+ * botao vale 0/1, ou MOUSE_BOTAO_MANTER quando o botao nao deve ser alterado.
+ */
+#define MOUSE_BOTAO_MANTER (-1)
+typedef void (*mouse_espelho_t)(int x, int y, int botao);
 
 int mouse_init(void);
 

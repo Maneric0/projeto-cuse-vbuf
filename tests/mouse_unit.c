@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <linux/input.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,15 +29,33 @@ static void dormir_ms(long ms)
     nanosleep(&pausa, NULL);
 }
 
-static struct input_event g_espelhados[16];
-static size_t g_n_espelhados;
+/* O gerador chama o espelho na thread dele: o lock evita corrida no teste. */
+struct espelhado {
+    int n, x, y, botao;
+};
 
-static void espelho_teste(const struct input_event *eventos, size_t n)
+static struct espelhado g_espelho;
+static pthread_mutex_t g_lock_espelho = PTHREAD_MUTEX_INITIALIZER;
+
+static void espelho_teste(int x, int y, int botao)
 {
-    size_t i;
+    pthread_mutex_lock(&g_lock_espelho);
+    g_espelho.n++;
+    g_espelho.x = x;
+    g_espelho.y = y;
+    g_espelho.botao = botao;
+    pthread_mutex_unlock(&g_lock_espelho);
+}
 
-    for (i = 0; i < n && g_n_espelhados < 16; i++)
-        g_espelhados[g_n_espelhados++] = eventos[i];
+static struct espelhado ultimo_espelho(void)
+{
+    struct espelhado copia;
+
+    pthread_mutex_lock(&g_lock_espelho);
+    copia = g_espelho;
+    g_espelho.n = 0;
+    pthread_mutex_unlock(&g_lock_espelho);
+    return copia;
 }
 
 static struct vmouse_evento pedido(int dx, int dy, int botao)
@@ -55,6 +74,7 @@ int main(void)
     struct vmouse_estado antes, depois;
     struct input_event eventos[64];
     struct vmouse_evento evento;
+    struct espelhado espelho;
     ssize_t bytes;
 
     if (mouse_init() != 0) {
@@ -173,20 +193,29 @@ int main(void)
     mouse_definir_espelho(espelho_teste);
     mouse_get_state(&depois);
     verifica(depois.ponteiro_real == 1, "estado indica ponteiro real");
+    espelho = ultimo_espelho();
+    verifica(espelho.n == 1 && espelho.x == 400 && espelho.y == 300 &&
+                 espelho.botao == MOUSE_BOTAO_MANTER,
+             "ao ligar, o espelho recebe a posicao atual");
     evento = pedido(7, -3, 1);
     mouse_injetar(&evento);
-    verifica(g_n_espelhados == 4 && g_espelhados[0].code == REL_X &&
-                 g_espelhados[0].value == 7 && g_espelhados[1].code == REL_Y &&
-                 g_espelhados[2].code == BTN_LEFT && g_espelhados[3].type == EV_SYN,
-             "espelho recebe REL_X, REL_Y, BTN_LEFT e SYN");
+    espelho = ultimo_espelho();
+    verifica(espelho.n == 1 && espelho.x == 407 && espelho.y == 297 && espelho.botao == 1,
+             "inject envia a posicao absoluta e o botao");
     bytes = mouse_ler(eventos, sizeof(eventos));
-    verifica(bytes == 4 * (ssize_t)sizeof(eventos[0]), "a fila recebe os mesmos 4 eventos");
+    verifica(bytes == 4 * (ssize_t)sizeof(eventos[0]), "a fila recebe os 4 eventos relativos");
+    evento = pedido(-1000, 0, 0);
+    mouse_injetar(&evento);
+    espelho = ultimo_espelho();
+    verifica(espelho.x == 0 && espelho.botao == 0, "posicao limitada a area 800x600");
+    mouse_reset();
+    espelho = ultimo_espelho();
+    verifica(espelho.x == 400 && espelho.y == 300, "reset leva o ponteiro ao centro");
     mouse_definir_espelho(NULL);
-    g_n_espelhados = 0;
     evento = pedido(1, 0, 0);
     mouse_injetar(&evento);
     mouse_get_state(&depois);
-    verifica(g_n_espelhados == 0, "sem espelho nada e enviado");
+    verifica(ultimo_espelho().n == 0, "sem espelho nada e enviado");
     verifica(depois.ponteiro_real == 0, "estado indica ponteiro real desligado");
 
     printf("== gerador automatico ==\n");
@@ -211,6 +240,14 @@ int main(void)
 
     bytes = mouse_ler(eventos, sizeof(eventos));
     verifica(bytes > 0, "eventos disponiveis para leitura");
+
+    mouse_definir_espelho(espelho_teste);
+    ultimo_espelho();
+    dormir_ms(150);
+    espelho = ultimo_espelho();
+    verifica(espelho.n > 1 && espelho.botao == MOUSE_BOTAO_MANTER,
+             "gerador move o ponteiro real sem clicar");
+    mouse_definir_espelho(NULL);
 
     mouse_stop();
     mouse_get_state(&antes);

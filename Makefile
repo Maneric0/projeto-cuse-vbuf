@@ -13,7 +13,7 @@ LDLIBS   = $(FUSE_LIBS) -lpthread
 
 SRC        = src/main.c src/device.c src/operations.c src/log.c src/controle.c
 OBJ        = $(SRC:.c=.o)
-MOUSE_SRC  = src/mouse_main.c src/mouse.c src/mouse_ops.c src/ponteiro.c src/log.c src/controle.c
+MOUSE_SRC  = src/mouse_main.c src/mouse.c src/mouse_ops.c src/ponteiro.c src/teclado.c src/log.c src/controle.c
 MOUSE_OBJ  = $(MOUSE_SRC:.c=.o)
 DEP        = $(OBJ:.o=.d) $(MOUSE_OBJ:.o=.d)
 BIN        = vbuf
