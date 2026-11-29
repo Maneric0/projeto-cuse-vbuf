@@ -102,6 +102,14 @@ static int cmd_reset(void)
     return 0;
 }
 
+static int cmd_clear_line(uint32_t linha)
+{
+    if (executar_ioctl(VBUF_CLEAR_LINE, &linha, "VBUF_CLEAR_LINE"))
+        return 1;
+    printf("linha %u removida\n", linha);
+    return 0;
+}
+
 static int cmd_set_mode(int modo)
 {
     if (executar_ioctl(VBUF_SET_MODE, &modo, "VBUF_SET_MODE"))
@@ -168,7 +176,7 @@ static int menu(void)
         printf("\n=== VBUF Client ===\n"
                "1. Escrever dados\n2. Ler dados\n3. Ver estatisticas\n"
                "4. Resetar dispositivo\n5. Alterar modo\n6. Ver tamanho atual\n"
-               "0. Sair\n");
+               "7. Limpar uma linha\n0. Sair\n");
         ler_linha("Opcao: ", linha, sizeof(linha));
 
         switch (linha[0]) {
@@ -185,6 +193,10 @@ static int menu(void)
             cmd_set_mode(atoi(linha));
             break;
         case '6': cmd_size(); break;
+        case '7':
+            ler_linha("Linha (a partir de 1): ", linha, sizeof(linha));
+            cmd_clear_line((uint32_t)strtoul(linha, NULL, 10));
+            break;
         case '0': return 0;
         default: printf("opcao invalida\n");
         }
@@ -193,8 +205,8 @@ static int menu(void)
 
 static int uso(void)
 {
-    fprintf(stderr, "uso: client [write <texto> | read | stats | reset | mode <0|1|2> |"
-                    " getmode | size | info | shutdown | invalido]\n"
+    fprintf(stderr, "uso: client [write <texto> | read | stats | reset | clearline <n> |"
+                    " mode <0|1|2> | getmode | size | info | shutdown | invalido]\n"
                     "(sem argumentos abre o menu interativo;"
                     " VBUF_DEV troca o dispositivo)\n");
     return 2;
@@ -212,6 +224,8 @@ int main(int argc, char *argv[])
     if (strcmp(cmd, "read") == 0) return cmd_read();
     if (strcmp(cmd, "stats") == 0) return cmd_stats();
     if (strcmp(cmd, "reset") == 0) return cmd_reset();
+    if (strcmp(cmd, "clearline") == 0 && argc == 3)
+        return cmd_clear_line((uint32_t)strtoul(argv[2], NULL, 10));
     if (strcmp(cmd, "mode") == 0 && argc == 3) return cmd_set_mode(atoi(argv[2]));
     if (strcmp(cmd, "getmode") == 0) return cmd_get_mode();
     if (strcmp(cmd, "size") == 0) return cmd_size();

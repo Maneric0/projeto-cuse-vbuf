@@ -92,6 +92,37 @@ void device_reset(void)
     pthread_mutex_unlock(&g_device.lock);
 }
 
+static size_t fim_da_linha_locked(size_t inicio)
+{
+    const char *quebra = memchr(g_device.buffer + inicio, '\n', g_device.tamanho - inicio);
+    return quebra != NULL ? (size_t)(quebra - g_device.buffer) + 1 : g_device.tamanho;
+}
+
+ssize_t device_clear_line(uint32_t linha)
+{
+    pthread_mutex_lock(&g_device.lock);
+
+    int erro = erro_de_modo();
+    if (erro)
+        return falhar(erro);
+
+    size_t inicio = 0;
+    for (uint32_t i = 1; i < linha && inicio < g_device.tamanho; i++)
+        inicio = fim_da_linha_locked(inicio);
+    if (linha == 0 || inicio >= g_device.tamanho)
+        return falhar(-EINVAL);
+
+    size_t fim = fim_da_linha_locked(inicio);
+    size_t removidos = fim - inicio;
+
+    memmove(g_device.buffer + inicio, g_device.buffer + fim, g_device.tamanho - fim);
+    g_device.tamanho -= removidos;
+    memset(g_device.buffer + g_device.tamanho, 0, removidos);
+
+    pthread_mutex_unlock(&g_device.lock);
+    return (ssize_t)removidos;
+}
+
 static int transicao_valida(vbuf_modo_t de, vbuf_modo_t para)
 {
     if (de == para || para == MODO_ONLINE)

@@ -146,6 +146,8 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VBUF_SHUTDOWN";
     case VBUF_GET_INFO:
         return "VBUF_GET_INFO";
+    case VBUF_CLEAR_LINE:
+        return "VBUF_CLEAR_LINE";
     }
     return "desconhecido";
 }
@@ -187,6 +189,24 @@ static int alterar_modo(const void *in_buf, size_t in_bufsz)
     return resultado;
 }
 
+static int limpar_linha(const void *in_buf, size_t in_bufsz)
+{
+    uint32_t linha;
+    ssize_t removidos;
+
+    if (in_bufsz != sizeof(linha)) {
+        device_count_error();
+        return -EINVAL;
+    }
+    memcpy(&linha, in_buf, sizeof(linha));
+
+    removidos = device_clear_line(linha);
+    if (removidos < 0)
+        return (int)removidos;
+    log_info("linha %u removida (%zd bytes)", linha, removidos);
+    return 0;
+}
+
 static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
                        struct fuse_file_info *fi, unsigned flags,
                        const void *in_buf, size_t in_bufsz, size_t out_bufsz)
@@ -209,6 +229,9 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
         break;
     case VBUF_SET_MODE:
         responder_status(req, alterar_modo(in_buf, in_bufsz));
+        break;
+    case VBUF_CLEAR_LINE:
+        responder_status(req, limpar_linha(in_buf, in_bufsz));
         break;
     case VBUF_GET_STATS: {
         struct vbuf_stats stats;

@@ -111,6 +111,25 @@ int main(void)
     device_reset();
     verifica(device_get_size() == 0, "reset zera o tamanho");
 
+    printf("== limpar uma linha ==\n");
+    device_write("um\ndois\ntres", 12);
+    verifica(device_clear_line(2) == 5, "linha 2 removida (5 bytes, com o \\n)");
+    pos = 0;
+    n = device_read(dados, sizeof(dados), &pos);
+    verifica(n == 7 && memcmp(dados, "um\ntres", 7) == 0, "sobram as linhas 1 e 3");
+    verifica(device_clear_line(2) == 4, "ultima linha sem \\n removida");
+    verifica(device_clear_line(2) == -EINVAL, "linha inexistente = -EINVAL");
+    verifica(device_clear_line(0) == -EINVAL, "linha 0 = -EINVAL");
+    verifica(device_clear_line(1) == 3 && device_get_size() == 0, "linha 1 removida, buffer vazio");
+    verifica(device_clear_line(1) == -EINVAL, "buffer vazio = -EINVAL");
+    device_write("x\n", 2);
+    device_set_mode(MODO_SUSPENSO);
+    verifica(device_clear_line(1) == -EAGAIN, "em SUSPENSO = -EAGAIN");
+    device_set_mode(MODO_OFFLINE);
+    verifica(device_clear_line(1) == -ENODEV, "em OFFLINE = -ENODEV");
+    device_set_mode(MODO_ONLINE);
+    device_reset();
+
     printf("== estatisticas ==\n");
     device_get_stats(&antes);
     verifica(device_write("dados", 5) == 5, "write para estatistica");
