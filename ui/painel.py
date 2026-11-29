@@ -66,6 +66,7 @@ def _iow(tipo, numero, tamanho):
 
 
 INT32 = struct.Struct("=i")
+UINT32 = struct.Struct("=I")
 VBUF_STATS = struct.Struct("=8Qi4x")       # struct vbuf_stats, 72 bytes
 DAEMON_INFO = struct.Struct("=iIIIQ")      # struct vdaemon_info, 24 bytes
 VMOUSE_ESTADO = struct.Struct("=4i2I4Q")   # struct vmouse_estado, 56 bytes
@@ -78,6 +79,7 @@ VBUF_GET_STATS = _ior("V", 2, VBUF_STATS.size)
 VBUF_SET_MODE = _iow("V", 3, INT32.size)
 VBUF_SHUTDOWN = _io("V", 6)
 VBUF_GET_INFO = _ior("V", 7, DAEMON_INFO.size)
+VBUF_CLEAR_LINE = _iow("V", 8, UINT32.size)
 
 VMOUSE_LARGURA, VMOUSE_ALTURA, VMOUSE_FILA = 800, 600, 256
 VMOUSE_GET_STATE = _ior("M", 1, VMOUSE_ESTADO.size)
@@ -207,6 +209,9 @@ class VbufReal:
 
     def reset(self):
         self.dev.ioctl(VBUF_RESET)
+
+    def limpar_linha(self, linha):
+        self.dev.ioctl(VBUF_CLEAR_LINE, UINT32.pack(linha))
 
     def shutdown(self):
         self.dev.ioctl(VBUF_SHUTDOWN)
@@ -463,6 +468,16 @@ class VbufSimulado(_Simulado):
         self.c["ioctls"] += 1
         self.buffer.clear()
 
+    def limpar_linha(self, linha):
+        self._checar()
+        self.c["ioctls"] += 1
+        self._checar_io()
+        linhas = bytes(self.buffer).splitlines(keepends=True)
+        if not 1 <= linha <= len(linhas):
+            self._erro(errno.EINVAL)
+        del linhas[linha - 1]
+        self.buffer = bytearray(b"".join(linhas))
+
     def escrever(self, dados):
         self._checar()
         self.c["opens"] += 1
@@ -576,8 +591,6 @@ class VmouseSimulado(_Simulado):
 
     def set_real(self, ligar):
         self._checar()
-        if ligar:
-            self.modo = 0
         self.ponteiro_real = ligar
 
     def reset(self):
@@ -887,11 +900,15 @@ class Painel(tk.Tk):
                                 highlightthickness=1, highlightbackground=C["borda"],
                                 state="disabled")
         self.conteudo.tag_configure("vazio", foreground=C["cinza"])
+        self.conteudo.tag_configure("selecionada", background="#ddf4ff")
+        self.conteudo.bind("<Button-1>", self._vbuf_selecionar)
         self.conteudo.pack(fill="both", expand=True)
 
         linha = ttk.Frame(c, style="Card.TFrame")
         linha.pack(fill="x", pady=(6, 0))
         ttk.Button(linha, text="read (cat)", command=self._vbuf_ler).pack(side="left")
+        ttk.Button(linha, text="limpar linha", command=self._vbuf_limpar_linha).pack(
+            side="left", padx=(6, 0))
         ttk.Button(linha, text="RESET", command=self._vbuf_reset).pack(side="left", padx=6)
         self.texto_contadores = ttk.Label(c, text="", style="CardSuave.TLabel")
         self.texto_contadores.pack(anchor="w", pady=(6, 0))
@@ -1075,6 +1092,8 @@ class Painel(tk.Tk):
             self.conteudo.insert("1.0", "(buffer vazio)", "vazio")
         self.conteudo.configure(state="disabled")
         self._tamanho_mostrado = len(dados)
+        self._linhas_mostradas = dados.count(b"\n") + (0 if dados.endswith(b"\n") else 1)
+        self._linha_selecionada = None
 
     def _atualizar_vbuf(self):
         if not self.vbuf.existe():
@@ -1133,7 +1152,36 @@ class Painel(tk.Tk):
         ok, dados = self._executar("vbuf", "read", self.vbuf.ler)
         if ok:
             self._mostrar_conteudo(dados)
-            self._avisar("vbuf", "read: %d bytes lidos até o EOF" % len(dados))
+            # Saida no terminal que abriu o painel, como um cat /dev/vbuf
+            texto = dados.decode("utf-8", "replace")
+            print("$ cat %s" % self.vbuf.caminho)
+            print(texto, end="" if texto.endswith("\n") or not texto else "\n", flush=True)
+            self._avisar("vbuf", "read: %d bytes lidos até o EOF (também no terminal)"
+                         % len(dados))
+        self._atualizar_vbuf()
+
+    def _vbuf_selecionar(self, evento):
+        linha = int(self.conteudo.index("@%d,%d" % (evento.x, evento.y)).split(".")[0])
+        self.conteudo.tag_remove("selecionada", "1.0", "end")
+        if not self._tamanho_mostrado or linha > self._linhas_mostradas:
+            self._linha_selecionada = None
+            return
+        self._linha_selecionada = linha
+        self.conteudo.tag_add("selecionada", "%d.0" % linha, "%d.0" % (linha + 1))
+        self._avisar("vbuf", "linha %d selecionada: clique em limpar linha" % linha)
+
+    def _vbuf_limpar_linha(self):
+        linha = self._linha_selecionada
+        if linha is None:
+            self._avisar("vbuf", "clique numa linha do conteúdo do buffer antes", erro=True)
+            return
+        ok, _ = self._executar("vbuf", "CLEAR_LINE %d" % linha, self.vbuf.limpar_linha, linha)
+        if ok:
+            self._avisar("vbuf", "CLEAR_LINE: linha %d removida do buffer" % linha)
+            try:
+                self._mostrar_conteudo(self.vbuf.ler())
+            except OSError:
+                pass
         self._atualizar_vbuf()
 
     def _vbuf_reset(self):
@@ -1234,8 +1282,8 @@ class Painel(tk.Tk):
             self._avisar("vmouse", texto, erro=True)
             return
         if ligar:
-            self._avisar("vmouse", "ponteiro real ligado: o gerador foi pausado; Injetar e "
-                                   "cliques na tela acima movem o ponteiro do sistema")
+            self._avisar("vmouse", "ponteiro real ligado: o ponteiro do sistema segue o "
+                                   "desenho; Ctrl+C no teclado devolve o mouse")
         else:
             self._avisar("vmouse", "ponteiro real desligado")
 
