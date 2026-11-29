@@ -39,8 +39,8 @@ do quadro: em verde quando deu certo, em vermelho com a causa quando falhou (por
 | Daemon | rodando/parado e pid; **Iniciar** (encerra sozinho em 30 min, como o `make start`) e **Parar** (ioctl `SHUTDOWN`) |
 | Estado | OFFLINE / ONLINE / SUSPENSO; clicar num estado envia `VBUF_SET_MODE` |
 | Escrever | campo de texto + **write** (cada texto vai com `\n`, como o `echo`) |
-| Conteúdo do buffer | o que um `cat` leria e a ocupação em bytes; atualiza sozinho quando outro programa escreve (por exemplo, um `echo` no terminal) |
-| **read (cat)** / **RESET** | lê até o EOF / limpa o buffer |
+| Conteúdo do buffer | o que um `cat` leria e a ocupação em bytes; atualiza sozinho quando outro programa escreve (por exemplo, um `echo` no terminal); clicar numa linha a seleciona |
+| **read (cat)** / **limpar linha** / **RESET** | lê até o EOF e mostra o conteúdo também no terminal que abriu o painel / remove só a linha selecionada (`VBUF_CLEAR_LINE`) / limpa o buffer |
 | Contadores | `opens`, `reads`, `writes` e `erros` do `VBUF_GET_STATS` |
 
 **`/dev/vmouse`**
@@ -50,7 +50,7 @@ do quadro: em verde quando deu certo, em vermelho com a causa quando falhou (por
 | Daemon | igual ao vbuf |
 | Tela | ponteiro na área 800×600 do driver e o rastro; clique: mover até o ponto; botão direito: mover e clicar |
 | **Pausar/Retomar** e **RESET** | gerador automático e reset do estado |
-| **Mover o ponteiro real** | liga o `VMOUSE_SET_REAL`: os mesmos eventos passam a mover o ponteiro do sistema (`mouse.md`, seção 5) |
+| **Mover o ponteiro real** | liga o `VMOUSE_SET_REAL`: o ponteiro do sistema passa a seguir o desenho da tela (`mouse.md`, seção 5); Ctrl+C no teclado desliga |
 | **Injetar** | `VMOUSE_INJECT` com dx, dy e, opcionalmente, clique |
 | Fila | ocupação (de 256) e eventos descartados |
 | Eventos | cada `struct input_event` lido, decodificado (`EV_REL REL_X +4`); "ler eventos" liga/desliga a leitura |
@@ -64,8 +64,10 @@ do quadro: em verde quando deu certo, em vermelho com a causa quando falhou (por
   quase vazia. Desligando, ela enche até 256 e os eventos mais antigos passam a ser
   descartados (o contador "descartados" sobe).
 - **Ponteiro real** exige que o painel rode com o mesmo usuário que iniciou os daemons (ou
-  root) e que exista `/dev/uinput` (`sudo modprobe uinput`). Ao ligar, o gerador é pausado
-  para o mouse não clicar sozinho na tela.
+  root) e que exista `/dev/uinput` (`sudo modprobe uinput`). Com o gerador ativo, o
+  ponteiro do sistema anda sozinho (sem clicar) e o mouse físico não consegue tirá-lo do
+  lugar: **Ctrl+C** no teclado desliga o ponteiro real e a caixa desmarca sozinha. Na VM,
+  desligue a integração de mouse do VirtualBox para ver o cursor andar.
 - **Fechar o painel** com daemons que ele iniciou pergunta se deve encerrá-los. O log
   desses daemons fica em `/tmp/painel-<daemon>.log`.
 - Fora do root, o painel inicia os daemons com `sudo` (pede a senha numa janela, se for

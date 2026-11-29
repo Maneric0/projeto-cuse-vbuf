@@ -49,7 +49,8 @@ Consequências dessa divisão:
 | `src/device.[ch]` | Fonte única de verdade do vbuf: buffer, tamanho, modo, estatísticas e mutex. Toda validação acontece aqui. |
 | `src/ioctl_cmds.h` | Contrato público do vbuf (`VBUF_*`, `struct vbuf_stats`), compartilhado com o cliente. |
 | `src/mouse_main.c`, `mouse_ops.c`, `mouse.[ch]`, `mouse_ioctl.h` | Mesma divisão para o vmouse (ver `mouse.md`). |
-| `src/ponteiro.[ch]` | Ponteiro real: repassa os eventos do vmouse ao `/dev/uinput` (`mouse.md`, seção 5). |
+| `src/ponteiro.[ch]` | Ponteiro real: mouse absoluto no `/dev/uinput` que segue a posição do vmouse (`mouse.md`, seção 5). |
+| `src/teclado.[ch]` | Vigia os teclados enquanto o ponteiro real está ligado; Ctrl+C o desliga. |
 | `src/controle.[ch]`, `daemon_info.h` | Ciclo de vida comum aos dois daemons: opção `-t`, alarme, `SHUTDOWN` e `GET_INFO` (seção 9). |
 | `src/log.[ch]` | Log em níveis com timestamp em stderr (`VBUF_LOG`, `-d`). |
 | `tests/client.c`, `tests/mouse_client.c` | Clientes de linha de comando. |

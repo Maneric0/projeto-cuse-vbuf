@@ -128,29 +128,39 @@ feita em 64 bits, então valores extremos (`INT_MAX`) apenas levam o ponteiro à
 ## 5. Ponteiro real (`/dev/uinput`)
 
 ```bash
-./mouse_client real 1            # cria o mouse "vmouse (CUSE)" no kernel e pausa o gerador
-./mouse_client inject 200 0      # o ponteiro da tela anda 200 px para a direita
-./mouse_client inject 0 0 1      # pressiona o botão esquerdo na posição atual
-./mouse_client inject 0 0 0      # solta
+./mouse_client real 1            # cria o mouse "vmouse (CUSE)" no kernel
+./mouse_client resume            # o ponteiro da tela passa a seguir o gerador
+                                 # Ctrl+C no teclado devolve o mouse (como real 0)
+./mouse_client pause
+./mouse_client inject 200 0      # anda 200 px da área do driver para a direita
 ./mouse_client real 0            # remove o mouse do kernel
 ```
 
-Com o ponteiro real ligado, cada movimento produzido (pela thread geradora ou por
-`VMOUSE_INJECT`) vai para dois lugares: a fila do `/dev/vmouse`, como antes, e o
-`/dev/uinput`. Para o `/dev/uinput` o daemon escreve as mesmas `struct input_event`, e o
-kernel as entrega ao ambiente gráfico como se viessem de um mouse USB
-(`src/ponteiro.c`).
+Com o ponteiro real ligado, cada mudança de posição (thread geradora, `VMOUSE_INJECT` ou
+`VMOUSE_RESET`) vai para dois lugares: a fila do `/dev/vmouse`, como antes, e o
+`/dev/uinput`. O mouse criado no `/dev/uinput` é **absoluto** (`ABS_X` de 0 a 799,
+`ABS_Y` de 0 a 599), como o tablet USB das máquinas virtuais: o ambiente gráfico estica a
+área 800×600 do driver para a tela inteira, então o ponteiro do sistema fica sempre no
+ponto que o painel desenha (`src/ponteiro.c`). Para quem lê o `/dev/vmouse` nada muda: os
+eventos continuam relativos (`REL_X`, `REL_Y`).
 
-- O envio acontece **fora do mutex** do mouse: os eventos de cada movimento são copiados
-  sob o lock e enviados depois do unlock, no mesmo padrão lock → copiar → unlock → responder.
-- Ao ligar, o gerador é **pausado**; com ele ativo, o ponteiro real andaria e clicaria
-  sozinho a cada 2 s. `./mouse_client resume` volta a movê-lo de propósito.
+- O envio acontece **fora do mutex** do mouse: a posição é copiada sob o lock e enviada
+  depois do unlock, no mesmo padrão lock → copiar → unlock → responder.
+- O gerador move o ponteiro real, mas **não clica**: os cliques automáticos a cada 2 s
+  ficam só na fila do `/dev/vmouse`. Os cliques do `VMOUSE_INJECT` (e do painel) chegam à
+  tela.
+- Enquanto o ponteiro real está ligado, o daemon lê os teclados (`/dev/input/event*`, só
+  leitura e sem exclusividade, `src/teclado.c`). **Ctrl+C** desliga o ponteiro real e
+  devolve o mouse ao usuário. A tecla também chega ao programa em foco: num terminal, ela
+  interrompe o que estiver rodando.
 - Só root e o dono do daemon podem ligar, porque qualquer usuário com acesso ao
   `/dev/vmouse` poderia controlar o mouse da sessão gráfica.
 - O `/dev/uinput` precisa existir (`sudo modprobe uinput`; o `make start` já tenta
   carregar o módulo). Sem ele, `real 1` falha com `No such file or directory`.
-- Os deslocamentos continuam limitados à área 800×600 do driver: perto da borda dessa
-  área, o ponteiro real anda menos que o pedido.
+- No VirtualBox, a integração de mouse precisa estar desligada (menu Entrada → Integração
+  do Mouse). Com ela ligada, quem desenha o cursor é o VirtualBox, na posição do mouse do
+  Windows, e o ponteiro da VM se move sem aparecer. O Ctrl direito (tecla Host) solta o
+  mouse de volta para o Windows; por isso, o Ctrl+C deve ser feito com o Ctrl esquerdo.
 
 ## 6. Como rodar
 

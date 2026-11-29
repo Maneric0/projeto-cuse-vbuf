@@ -102,6 +102,7 @@ echo "HELLO" > /dev/vbuf      # write
 echo "SO 2026" > /dev/vbuf    # o segundo write é acrescentado ao final
 cat /dev/vbuf                 # read: mostra HELLO e SO 2026, e termina
 ./client stats                # ioctl VBUF_GET_STATS: modo, tamanho e contadores
+./client clearline 2          # ioctl VBUF_CLEAR_LINE: remove só a linha 2
 ./client mode 2               # SUSPENSO
 cat /dev/vbuf                 # erro esperado: Resource temporarily unavailable
 ./client mode 1               # volta a ONLINE
@@ -117,9 +118,9 @@ cat /dev/vbuf                 # erro esperado: Resource temporarily unavailable
 ./mouse_client inject 30 -20 1    # move (+30, -20) e pressiona o botão
 ./mouse_client dump 4         # eventos lidos: REL_X, REL_Y, BTN_LEFT, SYN_REPORT
 ./mouse_client resume
-./mouse_client real 1         # ponteiro real: os eventos também movem o mouse da tela
-./mouse_client inject 200 0   # o ponteiro da tela anda 200 px para a direita
-./mouse_client real 0
+./mouse_client real 1         # ponteiro real: o mouse da tela segue o vmouse
+./mouse_client inject 200 0   # o ponteiro da tela anda junto
+./mouse_client real 0         # ou Ctrl+C no teclado
 ```
 
 ### 7. Rodar os testes automatizados

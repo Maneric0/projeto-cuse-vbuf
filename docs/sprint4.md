@@ -26,6 +26,8 @@ do painel novo na VM, diagramas, relatório e slides pendentes.
 | Correção: vazamento de 8 bytes encontrado pelo Valgrind na VM (cursor do cliente que pede `SHUTDOWN`) | `src/operations.c` |
 | Ponteiro real: os eventos do vmouse também movem o mouse da tela (`VMOUSE_SET_REAL`, `/dev/uinput`) | `src/ponteiro.[ch]`, `src/mouse.c`, `docs/mouse.md` |
 | Painel simplificado: um quadro por driver, erros junto da ação, conteúdo do buffer atualizado sozinho | `ui/painel.py`, `docs/painel.md` |
+| `VBUF_CLEAR_LINE`: remover uma linha do buffer (driver, `client clearline`, painel) | `src/device.c`, `src/operations.c`, `ui/painel.py` |
+| Ponteiro real absoluto: segue o desenho do painel e o gerador (sem cliques); Ctrl+C no teclado o desliga | `src/ponteiro.c`, `src/teclado.[ch]`, `src/mouse.c` |
 
 ## Pendente
 

@@ -7,6 +7,9 @@ do projeto (`cd ~/projeto-cuse-vbuf`). Os comandos rodam como usuário comum: as
 do `scripts/setup_env.sh` deixam `/dev/vbuf` e `/dev/vmouse` com modo `0666`, e só subir e
 parar os daemons pede `sudo`.
 
+No VirtualBox, desligue a integração de mouse (menu Entrada → Integração do Mouse) para
+o ponteiro real aparecer andando. O Ctrl direito solta o mouse de volta para o Windows.
+
 - **Terminal 1 (driver):** sobe os daemons e fica mostrando o log deles.
 - **Terminal 2 (usuário):** tudo o que um programa comum faria com os dispositivos.
 
@@ -86,10 +89,10 @@ Ponteiro real (o mouse da tela anda):
 
 ```bash
 # Terminal 2
-./mouse_client real 1           # gerador pausado; mouse "vmouse (CUSE)" criado no kernel
-./mouse_client inject 200 0     # o ponteiro da tela anda 200 px para a direita
-./mouse_client inject 0 -150    # e 150 px para cima
-./mouse_client real 0
+./mouse_client real 1           # mouse "vmouse (CUSE)" criado no kernel
+./mouse_client resume           # o ponteiro da tela vai de um lado para o outro
+# Ctrl+C (esquerdo) no teclado: o ponteiro real desliga e o mouse volta
+./mouse_client state            # real=0
 ```
 
 Comentar: o driver continua sendo o `/dev/vmouse`; o daemon repassa os mesmos eventos ao
@@ -106,7 +109,9 @@ make painel                     # o terminal fica preso até fechar a janela
 Na janela, nesta ordem:
 
 1. **vbuf, write:** digitar um texto e clicar em **write**. O texto aparece em
-   "Conteúdo do buffer", e a mensagem verde confirma os bytes gravados.
+   "Conteúdo do buffer", e a mensagem verde confirma os bytes gravados. Escrever mais duas
+   linhas, clicar na do meio e em **limpar linha**: só ela some. **read (cat)** mostra o
+   conteúdo também no Terminal 2.
 2. **Estados:** clicar em SUSPENSO e tentar **write** de novo: a mensagem vermelha mostra o
    `EAGAIN`. Clicar em OFFLINE e depois em SUSPENSO: a transição proibida dá `EPERM`. Voltar
    para ONLINE. As trocas também aparecem no log do Terminal 1.
@@ -114,8 +119,9 @@ Na janela, nesta ordem:
    lá; os eventos lidos aparecem na lista.
 4. **Fila cheia:** desmarcar **ler eventos**. A fila sobe até 256 e "descartados" cresce (o
    driver descarta o evento mais antigo). Marcar de novo esvazia a fila.
-5. **Ponteiro real:** marcar **Mover o ponteiro real** (o gerador pausa), preencher dx/dy e
-   clicar em **Injetar**: o ponteiro do sistema se move. Desmarcar.
+5. **Ponteiro real:** com o gerador ativo, marcar **Mover o ponteiro real**: o ponteiro do
+   sistema passa a seguir o desenho do painel, de um lado para o outro. **Ctrl+C**
+   (esquerdo) no teclado devolve o mouse, e a caixa desmarca sozinha.
 6. **Parar e Iniciar:** **Parar** no vbuf envia o ioctl SHUTDOWN; o status vira "parado" e
    o Terminal 1 mostra o daemon encerrando. **Iniciar** sobe de novo.
 

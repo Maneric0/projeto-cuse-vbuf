@@ -64,6 +64,10 @@ Cada script retorna 0 se todos os casos passaram e imprime `[OK]`/`[FALHA]` por 
 | I9 | `GET_SIZE` em OFFLINE | funciona (ioctl independe do modo) |
 | I10 | `SET_MODE 3` | `EINVAL` |
 | I11 | `RESET` + `GET_SIZE` | `0` e buffer vazio |
+| I12 | `clearline 2` com `um`, `dois`, `tres` | sobram `um` e `tres` |
+| I13 | `clearline 5` | `EINVAL` |
+| I14 | `clearline 1` em SUSPENSO | `EAGAIN` |
+| I15 | unitário: `device_clear_line` | linha do meio, última linha sem quebra, linha 0, inexistente, buffer vazio, SUSPENSO e OFFLINE |
 
 ### 3.3 Erros (`test_errors.sh`)
 
@@ -132,8 +136,9 @@ Cada script retorna 0 se todos os casos passaram e imprime `[OK]`/`[FALHA]` por 
 | M15 | unitário: thread geradora | start/pause/resume/stop sem gerar após parar |
 | M16 | unitário: `INT_MAX`/`INT_MIN` | sem overflow; eventos com o deslocamento real (399, -300) |
 | M17 | `real 2` | `EINVAL` |
-| M18 | `real 1`, `inject 5 0`, `real 0` (com `/dev/uinput`) | gerador pausado, `vmouse (CUSE)` aparece em `/proc/bus/input/devices` e some ao desligar; o `read` continua recebendo os eventos |
-| M19 | unitário: espelho | recebe `REL_X`, `REL_Y`, `BTN_LEFT` e `SYN` de cada movimento; nada é enviado depois de desligar |
+| M18 | `real 1`, `inject 5 0`, `real 0` (com `/dev/uinput`) | `vmouse (CUSE)` aparece em `/proc/bus/input/devices` como mouse absoluto (`ABS=3`) e some ao desligar; o `read` continua recebendo os eventos |
+| M19 | unitário: espelho | recebe a posição absoluta ao ligar, em cada inject (com o botão) e no reset; o gerador move sem clicar; nada é enviado depois de desligar |
+| M20 | manual na VM: `real 1` com o gerador ativo, depois Ctrl+C | o ponteiro da tela segue o desenho do painel; o Ctrl+C desliga o ponteiro real (`real=0`) |
 
 ### 3.8 Ciclo de vida (`scripts/test_encerramento.sh`, daemons parados)
 
@@ -187,7 +192,7 @@ terminou com `ERROR SUMMARY: 0 errors`.
 - [x] repetir na VM oficial (Ubuntu 22.04), incluindo `make test-encerramento`
 - [x] `strace`, `ls -l /dev/vbuf` e `lsmod | grep cuse` para o relatório
 - [x] `make valgrind` na VM
-- [ ] painel novo e ponteiro real (M18) na VM
+- [ ] painel novo, limpar linha e ponteiro real (M18, M20) na VM
 
 ## 6. Limitações conhecidas dos testes
 

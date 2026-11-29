@@ -33,9 +33,12 @@ Contrato observável pelas aplicações. O `/dev/vmouse` está especificado em
 | `VBUF_GET_SIZE` | `_IOR('V', 5, uint64_t)` | saída: bytes ocupados | — |
 | `VBUF_SHUTDOWN` | `_IO('V', 6)` | — (encerra o daemon, seção 3) | `EPERM` |
 | `VBUF_GET_INFO` | `_IOR('V', 7, struct vdaemon_info)` | saída: dados do daemon (seção 3) | — |
+| `VBUF_CLEAR_LINE` | `_IOW('V', 8, uint32_t)` | entrada: número da linha (a partir de 1); remove a linha e a quebra dela, e o resto do buffer sobe | `EINVAL` (linha 0 ou inexistente), `EAGAIN` (SUSPENSO), `ENODEV` (OFFLINE) |
 | outro | — | — | `ENOTTY` |
 
-ioctls funcionam em qualquer modo, para que o dispositivo sempre possa ser reativado.
+Os ioctls de controle funcionam em qualquer modo, para que o dispositivo sempre possa ser
+reativado. O `VBUF_CLEAR_LINE` altera os dados, então segue as mesmas regras do write.
+Como no `VBUF_RESET`, descritores já abertos mantêm o cursor de leitura (em bytes).
 
 ### Máquina de estados
 
