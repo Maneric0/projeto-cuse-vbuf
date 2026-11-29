@@ -231,14 +231,17 @@ movimento e cliques, e uma fila circular de 256 eventos desacopla produção e c
 ioctls controlam o gerador (ATIVO/PAUSADO), injetam movimento/clique e expõem posição e
 contadores.
 
-O CUSE não registra o dispositivo no subsistema de entrada do kernel, então não existe um
-`/dev/input/eventN` real; o contrato observável (formato e semântica de leitura) é o mesmo.
-Detalhes, protocolo e limitações em `docs/mouse.md`.
+O CUSE não registra o dispositivo no subsistema de entrada do kernel, então o
+`/dev/vmouse` não é um `/dev/input/eventN`; o contrato observável (formato e semântica de
+leitura) é o mesmo. Para mover o ponteiro da tela, o daemon cria à parte um mouse absoluto
+no `/dev/uinput` e repassa a ele a posição do vmouse, fora do mutex; enquanto ele está
+ligado, uma segunda thread lê os teclados e desliga o ponteiro real no Ctrl+C. Detalhes,
+protocolo e limitações em `docs/mouse.md`.
 
 ## 13. Painel gráfico
 
 `ui/painel.py` (Python + Tkinter) é só mais um cliente: usa as mesmas syscalls
 (`open`/`read`/`write`/`ioctl`) dos clientes em C, com os códigos de ioctl e o layout das
 structs replicados dos headers. Ele mantém um descritor aberto para as consultas
-periódicas (para não inflar `open_count`) e mostra quantos ioctls do total foram dele.
-Detalhes em `docs/painel.md`.
+periódicas (para não inflar `open_count`); as leituras do buffer abrem e fecham o
+dispositivo como um `cat`. Detalhes em `docs/painel.md`.

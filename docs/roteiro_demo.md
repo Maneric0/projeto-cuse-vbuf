@@ -7,8 +7,13 @@ do projeto (`cd ~/projeto-cuse-vbuf`). Os comandos rodam como usuário comum: as
 do `scripts/setup_env.sh` deixam `/dev/vbuf` e `/dev/vmouse` com modo `0666`, e só subir e
 parar os daemons pede `sudo`.
 
-No VirtualBox, desligue a integração de mouse (menu Entrada → Integração do Mouse) para
-o ponteiro real aparecer andando. O Ctrl direito solta o mouse de volta para o Windows.
+Confira também (`docs/setup.md`):
+
+- atualizações automáticas desligadas e nenhuma em andamento
+  (`pgrep -a unattended-upgr` sem saída), senão a VM trava no meio da apresentação;
+- integração do mouse do VirtualBox desligada (menu Entrada → Integração do Mouse), para
+  o ponteiro real aparecer andando. O Ctrl direito solta o mouse de volta para o Windows;
+- Docker Desktop fechado no Windows.
 
 - **Terminal 1 (driver):** sobe os daemons e fica mostrando o log deles.
 - **Terminal 2 (usuário):** tudo o que um programa comum faria com os dispositivos.
@@ -95,9 +100,10 @@ Ponteiro real (o mouse da tela anda):
 ./mouse_client state            # real=0
 ```
 
-Comentar: o driver continua sendo o `/dev/vmouse`; o daemon repassa os mesmos eventos ao
+Comentar: o driver continua sendo o `/dev/vmouse`; o daemon cria um mouse absoluto no
 `/dev/uinput`, a porta que o kernel oferece para criar dispositivos de entrada a partir do
-espaço de usuário. Sem módulo de kernel.
+espaço de usuário, e repassa a ele a posição do vmouse. Sem módulo de kernel. O Ctrl+C
+vem de uma thread do daemon que lê o teclado sem tirá-lo dos outros programas.
 
 ## 4. Painel gráfico (2 min)
 

@@ -35,9 +35,10 @@ cria dispositivos de caractere genéricos — ele não se registra como `input_d
 ambiente gráfico (libinput/X11/Wayland) só lê `/dev/input/eventN`, então os eventos do
 `/dev/vmouse` sozinhos não movem o ponteiro da tela.
 
-O driver continua sendo o `/dev/vmouse` (CUSE). Para que os mesmos eventos também movam o
-ponteiro real, o daemon pode repassá-los ao `/dev/uinput`, a interface que o próprio
-kernel oferece para criar dispositivos de entrada a partir do espaço de usuário (seção 5).
+O driver continua sendo o `/dev/vmouse` (CUSE). Para que o ponteiro da tela acompanhe o
+vmouse, o daemon pode criar um mouse no `/dev/uinput`, a interface que o próprio kernel
+oferece para criar dispositivos de entrada a partir do espaço de usuário, e repassar a
+ele a posição do vmouse (seção 5).
 Assim não é preciso escrever nem compilar módulo de kernel.
 
 ## 2. Arquitetura

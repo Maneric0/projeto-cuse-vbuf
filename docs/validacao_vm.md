@@ -230,3 +230,27 @@ Comparação das medianas (calculada a partir de `docs/metricas.csv`):
 - Em relação ao WSL2, o mouse ganhou verificações: 26 casos de integração (eram 24) e
   51 verificações unitárias (eram 48), correspondentes a M12 e M16.
 - Os logs brutos não foram versionados; os trechos relevantes estão reproduzidos acima.
+
+## Travamento da VM (29/11/2026)
+
+Sintoma: durante os testes, a área de trabalho ficou travada; o terminal só respondia
+quando o mouse se mexia. Diagnóstico feito por SSH, a partir dos logs da sessão anterior
+(`journalctl -b -1`, `~/.local/share/xorg/Xorg.0.log.old`):
+
+- o `apt-daily-upgrade` (atualização automática do Ubuntu) rodou durante a sessão e consumiu
+  7 min 51 s de CPU, com 747 pacotes desatualizados na imagem;
+- o kernel registrou `watchdog: BUG: soft lockup - CPU#1 stuck for 29s! [unattended-upgr]`,
+  com a pilha em E/S de disco;
+- o Xorg registrou `SYN_DROPPED` no mouse de integração do VirtualBox (eventos perdidos por
+  falta de CPU);
+- o travamento terminou quando o apt desistiu (`apt-daily-upgrade.service: Consumed 7min
+  51.888s CPU time`).
+
+Com a VM ociosa, a mesma sequência (build, unitários, todas as suítes, ponteiro real,
+valgrind do vmouse) rodou sem travar. Correção: desligar as atualizações automáticas
+(`docs/setup.md`, seção 2). Depois disso, a VM não travou mais.
+
+Na mesma rodada apareceu o "ponteiro fantasma": com a integração do mouse do VirtualBox
+ligada, os cliques do ponteiro real aconteciam, mas o cursor visível ficava parado, porque
+quem o desenha é o VirtualBox, na posição do mouse do Windows (`docs/setup.md`, seção 3). O
+ponteiro real foi refeito depois disso como mouse absoluto (`docs/mouse.md`, seção 5).

@@ -16,7 +16,9 @@ correspondente, que mantém o estado do dispositivo e responde.
 
 ## Como executar (passo a passo)
 
-**Ambiente:** Ubuntu 22.04 (máquina virtual) com acesso à internet.
+**Ambiente:** Ubuntu 22.04 (máquina virtual) com acesso à internet. Antes da primeira
+execução, prepare a VM conforme [`docs/setup.md`](docs/setup.md): atualizações
+automáticas desligadas e integração do mouse do VirtualBox desligada.
 Todos os comandos abaixo são executados **como root**, num terminal aberto conforme o passo 1.
 
 ### 1. Abrir um terminal como root
@@ -91,7 +93,7 @@ Os daemons encerram sozinhos em 1800 s. Para parar antes: make stop
 
 Os daemons rodam em segundo plano e **se encerram sozinhos após 30 minutos**, para não
 ficarem rodando indefinidamente. Para outro limite: `make start TEMPO=3600`
-(`TEMPO=0` = sem limite).
+(`TEMPO=0` = sem limite, o recomendado para a apresentação).
 
 ### 6. Usar os dispositivos
 
@@ -148,6 +150,11 @@ daemons. O terminal precisa
 ter sido aberto dentro da área de trabalho da VM, não por SSH. Detalhes em
 [`docs/painel.md`](docs/painel.md).
 
+Para ver o ponteiro real andando, a integração do mouse do VirtualBox precisa estar
+desligada (`docs/setup.md`, seção 3). Com o ponteiro real ligado, **Ctrl+C** (Ctrl
+esquerdo) devolve o mouse. Feche o painel antes de rodar `make test`: ele também lê a
+fila do mouse.
+
 ### 9. Encerrar
 
 ```bash
@@ -165,7 +172,8 @@ Saída esperada:
 
 | Mensagem | Solução |
 |---|---|
-| `Could not get lock /var/lib/dpkg/lock` | O Ubuntu está atualizando em segundo plano. Aguarde 1–2 minutos e repita o comando. |
+| `Could not get lock /var/lib/dpkg/lock` | O Ubuntu está atualizando em segundo plano. Aguarde terminar, repita o comando e desligue as atualizações automáticas (`docs/setup.md`, seção 2). |
+| A VM fica lenta ou trava ao digitar, e só volta quando o mouse mexe | Atualização automática rodando em segundo plano: `docs/setup.md`, seção 2. |
 | `fuse3 ... not found` ou `fuse_lowlevel.h: No such file` | O passo 3 não foi concluído: `bash scripts/setup_env.sh`. |
 | `Permission denied` | O terminal não está como root: repita os passos 1 e 2. |
 | `make: *** No targets specified and no makefile found` | Você não está na pasta do projeto: `cd /root/projeto-cuse-vbuf`. |
@@ -173,6 +181,10 @@ Saída esperada:
 | `ERRO: /dev/vbuf nao apareceu` | Carregue o módulo e tente de novo: `modprobe cuse && make start`. |
 | `/dev/vbuf ja existe` no `make start` | Os daemons já estão rodando. Para reiniciar: `make stop && make start`. |
 | `nenhuma sessao grafica encontrada` (painel) | Abra o terminal pela área de trabalho da VM. O painel é opcional: os passos 6 e 7 cobrem as mesmas funções. |
+| O ponteiro real não aparece andando, mas os cliques acontecem | Integração do mouse do VirtualBox ligada: Entrada → Integração do Mouse (desmarcar). |
+| O mouse ficou preso dentro da VM | Tecla Host do VirtualBox: Ctrl direito. |
+| `VMOUSE_SET_REAL: Operation not permitted` | Só root ou o usuário que iniciou os daemons liga o ponteiro real. |
+| `VMOUSE_SET_REAL: No such file or directory` | `/dev/uinput` ausente: `modprobe uinput`. |
 | `/bin/bash^M` ou `bash\r` | Arquivos com quebra de linha do Windows: `sed -i 's/\r$//' scripts/*.sh tests/*.sh`. |
 
 ---
@@ -197,11 +209,12 @@ Saída esperada:
 ### Clientes de linha de comando
 
 ```
-./client [write <texto> | read | stats | reset | mode <0|1|2> | getmode | size |
-          info | shutdown | invalido]          (sem argumentos: menu interativo)
+./client [write <texto> | read | stats | reset | clearline <n> | mode <0|1|2> |
+          getmode | size | info | shutdown | invalido]   (sem argumentos: menu interativo)
 
 ./mouse_client [view [segundos] | state | pause | resume | mode <0|1> | reset |
-                inject <dx> <dy> [botao] | dump [n] | info | shutdown | invalido]
+                inject <dx> <dy> [botao] | dump [n] | real <0|1> | info | shutdown |
+                invalido]
 ```
 
 `info` mostra pid, tempo ativo e tempo restante do daemon; `shutdown` encerra o daemon.
@@ -224,7 +237,7 @@ As mesmas opções valem para o `./vmouse`. O encerramento ocorre por `Ctrl+C`, 
 
 ```
 src/        daemons: vbuf (main.c, operations.c, device.c), vmouse (mouse_main.c,
-            mouse_ops.c, mouse.c, ponteiro.c) e código comum (controle.c, log.c,
+            mouse_ops.c, mouse.c, ponteiro.c, teclado.c) e código comum (controle.c, log.c,
             headers de ioctl)
 tests/      clientes C, testes unitários e suítes de integração (test_*.sh)
 ui/         painel gráfico (painel.py)
@@ -243,5 +256,6 @@ docs/       documentação técnica
 | [`docs/testes.md`](docs/testes.md) | matriz de testes e como validar |
 | [`docs/roteiro_demo.md`](docs/roteiro_demo.md) | roteiro da apresentação |
 | [`docs/estudo_inicial.md`](docs/estudo_inicial.md) | fundamentos de FUSE/CUSE |
-| [`docs/setup.md`](docs/setup.md) | como importar a VM Ubuntu 22.04 no VirtualBox |
+| [`docs/setup.md`](docs/setup.md) | preparar a VM: importar, desligar atualizações automáticas, mouse e teclado no VirtualBox |
+| [`docs/validacao_vm.md`](docs/validacao_vm.md), [`docs/stress_report.md`](docs/stress_report.md) | validação na VM, latência, carga e o travamento de 29/11 |
 | `docs/sprint*.md`, [`docs/validacao_wsl.md`](docs/validacao_wsl.md) | registros das sprints e evidências |
