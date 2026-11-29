@@ -17,6 +17,9 @@ ssize_t device_read(char *destino, size_t tamanho, size_t *posicao);
 
 void device_reset(void);
 
+/* Remove a linha (a partir de 1) e o '\n' dela; devolve os bytes removidos. */
+ssize_t device_clear_line(uint32_t linha);
+
 int device_set_mode(int modo);
 
 int device_get_mode(void);

@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <sys/ioctl.h>
 
+#include "daemon_info.h"
+
 #define VMOUSE_LARGURA 800
 #define VMOUSE_ALTURA  600
 
@@ -22,7 +24,7 @@ struct vmouse_estado {
     int32_t botoes;
     int32_t modo;
     uint32_t fila;
-    uint32_t reservado;
+    uint32_t ponteiro_real;
     uint64_t gerados;
     uint64_t lidos;
     uint64_t descartados;
@@ -43,5 +45,8 @@ struct vmouse_evento {
 #define VMOUSE_GET_MODE  _IOR(VMOUSE_IOCTL_MAGIC, 3, int)
 #define VMOUSE_RESET     _IO(VMOUSE_IOCTL_MAGIC, 4)
 #define VMOUSE_INJECT    _IOW(VMOUSE_IOCTL_MAGIC, 5, struct vmouse_evento)
+#define VMOUSE_SHUTDOWN  _IO(VMOUSE_IOCTL_MAGIC, 6)
+#define VMOUSE_GET_INFO  _IOR(VMOUSE_IOCTL_MAGIC, 7, struct vdaemon_info)
+#define VMOUSE_SET_REAL  _IOW(VMOUSE_IOCTL_MAGIC, 8, int)
 
 #endif

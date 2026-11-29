@@ -1,6 +1,8 @@
 #include "mouse.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <pthread.h>
 #include <linux/input.h>
 #include <stdio.h>
 #include <string.h>
@@ -27,6 +29,35 @@ static void dormir_ms(long ms)
     nanosleep(&pausa, NULL);
 }
 
+/* O gerador chama o espelho na thread dele: o lock evita corrida no teste. */
+struct espelhado {
+    int n, x, y, botao;
+};
+
+static struct espelhado g_espelho;
+static pthread_mutex_t g_lock_espelho = PTHREAD_MUTEX_INITIALIZER;
+
+static void espelho_teste(int x, int y, int botao)
+{
+    pthread_mutex_lock(&g_lock_espelho);
+    g_espelho.n++;
+    g_espelho.x = x;
+    g_espelho.y = y;
+    g_espelho.botao = botao;
+    pthread_mutex_unlock(&g_lock_espelho);
+}
+
+static struct espelhado ultimo_espelho(void)
+{
+    struct espelhado copia;
+
+    pthread_mutex_lock(&g_lock_espelho);
+    copia = g_espelho;
+    g_espelho.n = 0;
+    pthread_mutex_unlock(&g_lock_espelho);
+    return copia;
+}
+
 static struct vmouse_evento pedido(int dx, int dy, int botao)
 {
     struct vmouse_evento evento;
@@ -43,6 +74,7 @@ int main(void)
     struct vmouse_estado antes, depois;
     struct input_event eventos[64];
     struct vmouse_evento evento;
+    struct espelhado espelho;
     ssize_t bytes;
 
     if (mouse_init() != 0) {
@@ -116,6 +148,18 @@ int main(void)
     verifica(eventos[0].code == REL_X && eventos[0].value == -(VMOUSE_LARGURA / 2),
              "REL_X reporta somente o movimento real");
 
+    mouse_reset();
+    evento = pedido(INT_MAX, INT_MIN, 0);
+    verifica(mouse_injetar(&evento) == 0, "injeta dx=INT_MAX dy=INT_MIN");
+    mouse_get_state(&depois);
+    verifica(depois.x == VMOUSE_LARGURA - 1 && depois.y == 0,
+             "extremos limitados a borda, sem overflow");
+    bytes = mouse_ler(eventos, sizeof(eventos));
+    verifica(bytes == 3 * (ssize_t)sizeof(eventos[0]) &&
+                 eventos[0].value == VMOUSE_LARGURA - 1 - VMOUSE_LARGURA / 2 &&
+                 eventos[1].value == -(VMOUSE_ALTURA / 2),
+             "REL_X/REL_Y extremos reportam o movimento real");
+
     printf("== modos e validacao ==\n");
     verifica(mouse_set_mode(7) == -EINVAL, "modo 7 invalido");
     verifica(mouse_set_mode(VMOUSE_PAUSADO) == 0, "pausa");
@@ -144,6 +188,36 @@ int main(void)
     verifica(depois.gerados == depois.lidos + depois.fila + depois.descartados,
              "gerados = lidos + fila + descartados");
 
+    printf("== espelho (ponteiro real) ==\n");
+    mouse_reset();
+    mouse_definir_espelho(espelho_teste);
+    mouse_get_state(&depois);
+    verifica(depois.ponteiro_real == 1, "estado indica ponteiro real");
+    espelho = ultimo_espelho();
+    verifica(espelho.n == 1 && espelho.x == 400 && espelho.y == 300 &&
+                 espelho.botao == MOUSE_BOTAO_MANTER,
+             "ao ligar, o espelho recebe a posicao atual");
+    evento = pedido(7, -3, 1);
+    mouse_injetar(&evento);
+    espelho = ultimo_espelho();
+    verifica(espelho.n == 1 && espelho.x == 407 && espelho.y == 297 && espelho.botao == 1,
+             "inject envia a posicao absoluta e o botao");
+    bytes = mouse_ler(eventos, sizeof(eventos));
+    verifica(bytes == 4 * (ssize_t)sizeof(eventos[0]), "a fila recebe os 4 eventos relativos");
+    evento = pedido(-1000, 0, 0);
+    mouse_injetar(&evento);
+    espelho = ultimo_espelho();
+    verifica(espelho.x == 0 && espelho.botao == 0, "posicao limitada a area 800x600");
+    mouse_reset();
+    espelho = ultimo_espelho();
+    verifica(espelho.x == 400 && espelho.y == 300, "reset leva o ponteiro ao centro");
+    mouse_definir_espelho(NULL);
+    evento = pedido(1, 0, 0);
+    mouse_injetar(&evento);
+    mouse_get_state(&depois);
+    verifica(ultimo_espelho().n == 0, "sem espelho nada e enviado");
+    verifica(depois.ponteiro_real == 0, "estado indica ponteiro real desligado");
+
     printf("== gerador automatico ==\n");
     mouse_reset();
     verifica(mouse_start() == 0, "thread do gerador iniciada");
@@ -166,6 +240,14 @@ int main(void)
 
     bytes = mouse_ler(eventos, sizeof(eventos));
     verifica(bytes > 0, "eventos disponiveis para leitura");
+
+    mouse_definir_espelho(espelho_teste);
+    ultimo_espelho();
+    dormir_ms(150);
+    espelho = ultimo_espelho();
+    verifica(espelho.n > 1 && espelho.botao == MOUSE_BOTAO_MANTER,
+             "gerador move o ponteiro real sem clicar");
+    mouse_definir_espelho(NULL);
 
     mouse_stop();
     mouse_get_state(&antes);

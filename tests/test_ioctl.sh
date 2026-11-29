@@ -28,6 +28,15 @@ espera_sucesso "SET_MODE 1 (volta a ONLINE)" "$CLIENT" mode 1
 
 espera_erro "SET_MODE 3 invalido" "invalid argument" "$CLIENT" mode 3
 
+"$CLIENT" reset > /dev/null
+printf 'um\ndois\ntres\n' > $DEV
+espera_sucesso "CLEAR_LINE 2" "$CLIENT" clearline 2
+espera_igual "so a linha 2 sumiu" "$(cat $DEV | tr '\n' ' ')" "um tres "
+espera_erro "CLEAR_LINE 5 inexistente" "invalid argument" "$CLIENT" clearline 5
+espera_sucesso "SET_MODE 2" "$CLIENT" mode 2
+espera_erro "CLEAR_LINE em SUSPENSO" "resource temporarily unavailable" "$CLIENT" clearline 1
+espera_sucesso "SET_MODE 1" "$CLIENT" mode 1
+
 espera_sucesso "RESET" "$CLIENT" reset
 espera_igual "GET_SIZE apos RESET" "$("$CLIENT" size)" "0"
 espera_igual "buffer vazio apos RESET" "$(cat $DEV)" ""

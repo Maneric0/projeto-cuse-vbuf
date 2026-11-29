@@ -1,5 +1,8 @@
 # Validação automatizada (WSL2) — 18–19/11/2026
 
+> Registro histórico. As alterações de 26/11/2026 (encerramento controlado, painel e
+> correções do mouse) ainda não foram executadas; ver `docs/testes.md`, seção 5.
+
 Enquanto a VM oficial (Ubuntu 22.04, libfuse 3.10.5) não estava disponível, a validação
 foi executada no **WSL2 Ubuntu 26.04** (kernel 6.18, gcc 15.2, libfuse 3.18.2), que expõe
 `/dev/cuse`. O código usa apenas APIs estáveis do libfuse 3, mas a repetição na VM segue
@@ -89,5 +92,4 @@ type=0 code=0 value=0      # EV_SYN SYN_REPORT
   (`cuse_lowlevel_main`, `cuse_lowlevel_ops`, `fuse_reply_*`) é a mesma desde a série 3.0.
 - O teste de integração foi executado como root no WSL. Na VM, o `scripts/setup_env.sh`
   instala as regras udev que deixam `/dev/vbuf` e `/dev/vmouse` com modo `0666`.
-- Os logs brutos ficaram fora do repositório (`wsl-out/` no workspace do agente); os
-  trechos relevantes estão reproduzidos acima.
+- Os logs brutos não foram versionados; os trechos relevantes estão reproduzidos acima.

@@ -1,6 +1,9 @@
 #include "mouse_ops.h"
+#include "controle.h"
 #include "log.h"
 #include "mouse.h"
+#include "ponteiro.h"
+#include "teclado.h"
 
 #include <errno.h>
 #include <linux/input.h>
@@ -13,11 +16,26 @@ static void vmouse_init(void *userdata, struct fuse_conn_info *conn)
     (void)userdata;
     log_info("sessao CUSE iniciada (protocolo FUSE %u.%u)",
              conn->proto_major, conn->proto_minor);
+
+    /*
+     * A thread do gerador nasce aqui, e nao no main: sem -f, o
+     * cuse_lowlevel_main chama fuse_daemonize() (fork) depois de ler a linha
+     * de comando, e threads criadas antes do fork nao existem no processo
+     * filho, que e o que atende o /dev/vmouse.
+     */
+    if (mouse_start() != 0)
+        log_erro("falha ao criar a thread do gerador; "
+                 "somente VMOUSE_INJECT produzira eventos");
+    controle_iniciar();
 }
 
 static void vmouse_destroy(void *userdata)
 {
     (void)userdata;
+    mouse_stop();
+    teclado_parar();
+    mouse_definir_espelho(NULL);
+    ponteiro_fechar();
     log_info("sessao CUSE encerrada");
 }
 
@@ -84,6 +102,12 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VMOUSE_RESET";
     case VMOUSE_INJECT:
         return "VMOUSE_INJECT";
+    case VMOUSE_SHUTDOWN:
+        return "VMOUSE_SHUTDOWN";
+    case VMOUSE_GET_INFO:
+        return "VMOUSE_GET_INFO";
+    case VMOUSE_SET_REAL:
+        return "VMOUSE_SET_REAL";
     }
     return "desconhecido";
 }
@@ -118,6 +142,47 @@ static int injetar(const void *in_buf, size_t in_bufsz)
     }
     memcpy(&evento, in_buf, sizeof(evento));
     return mouse_injetar(&evento);
+}
+
+static void desligar_ponteiro_real(void)
+{
+    mouse_definir_espelho(NULL);
+    ponteiro_fechar();
+}
+
+/* Roda na thread do teclado: por isso nao chama teclado_parar. */
+static void ao_ctrl_c(void)
+{
+    desligar_ponteiro_real();
+    log_info("Ctrl+C no teclado: ponteiro real desligado");
+}
+
+/* Liga: cria o mouse no /dev/uinput, que passa a seguir a posicao do vmouse. */
+static int definir_ponteiro_real(fuse_req_t req, int ligar)
+{
+    int resultado = controle_autorizar(req, "VMOUSE_SET_REAL");
+
+    if (resultado < 0)
+        return resultado;
+
+    if (!ligar) {
+        teclado_parar();
+        desligar_ponteiro_real();
+        log_info("ponteiro real desligado");
+        return 0;
+    }
+
+    resultado = ponteiro_abrir(VMOUSE_LARGURA, VMOUSE_ALTURA);
+    if (resultado < 0) {
+        log_erro("ponteiro real: /dev/uinput: %s", strerror(-resultado));
+        return resultado;
+    }
+    mouse_definir_espelho(ponteiro_enviar);
+    if (teclado_iniciar(ao_ctrl_c) > 0)
+        log_info("ponteiro real ligado (Ctrl+C no teclado desliga)");
+    else
+        log_aviso("ponteiro real ligado; nenhum teclado em /dev/input, desligue com real 0");
+    return 0;
 }
 
 static void vmouse_ioctl(fuse_req_t req, int cmd, void *arg,
@@ -169,6 +234,37 @@ static void vmouse_ioctl(fuse_req_t req, int cmd, void *arg,
     case VMOUSE_INJECT:
         responder_status(req, injetar(in_buf, in_bufsz));
         break;
+    case VMOUSE_GET_INFO: {
+        struct vdaemon_info info;
+        controle_info(&info);
+        responder_dados(req, &info, sizeof(info), out_bufsz);
+        break;
+    }
+    case VMOUSE_SET_REAL: {
+        int ligar;
+        int resultado;
+        if (in_bufsz != sizeof(ligar)) {
+            mouse_count_erro();
+            fuse_reply_err(req, EINVAL);
+            break;
+        }
+        memcpy(&ligar, in_buf, sizeof(ligar));
+        resultado = (ligar == 0 || ligar == 1) ? definir_ponteiro_real(req, ligar) : -EINVAL;
+        if (resultado < 0)
+            mouse_count_erro();
+        responder_status(req, resultado);
+        break;
+    }
+    case VMOUSE_SHUTDOWN: {
+        int resultado = controle_autorizar(req, "SHUTDOWN");
+        if (resultado < 0)
+            mouse_count_erro();
+        responder_status(req, resultado);
+        /* Depois da resposta, para o cliente receber o OK antes do fim. */
+        if (resultado == 0)
+            controle_encerrar();
+        break;
+    }
     default:
         mouse_count_erro();
         log_debug("ioctl desconhecido 0x%08x", comando);

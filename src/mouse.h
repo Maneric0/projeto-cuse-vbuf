@@ -1,11 +1,19 @@
 #ifndef VMOUSE_H
 #define VMOUSE_H
 
+#include <linux/input.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
 
 #include "mouse_ioctl.h"
+
+/*
+ * Ponteiro real: recebe, fora do lock, a posicao (x, y) depois de cada mudanca.
+ * botao vale 0/1, ou MOUSE_BOTAO_MANTER quando o botao nao deve ser alterado.
+ */
+#define MOUSE_BOTAO_MANTER (-1)
+typedef void (*mouse_espelho_t)(int x, int y, int botao);
 
 int mouse_init(void);
 
@@ -30,5 +38,7 @@ ssize_t mouse_ler(void *destino, size_t capacidade);
 void mouse_count_open(void);
 
 void mouse_count_erro(void);
+
+void mouse_definir_espelho(mouse_espelho_t espelho);
 
 #endif

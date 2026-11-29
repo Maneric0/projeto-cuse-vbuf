@@ -57,10 +57,11 @@ static int cmd_state(void)
         return 1;
 
     printf("x=%d y=%d botoes=%d modo=%s fila=%u gerados=%llu lidos=%llu "
-           "descartados=%llu reads=%llu\n",
+           "descartados=%llu reads=%llu real=%u\n",
            e.x, e.y, e.botoes, nome_modo(e.modo), e.fila,
            (unsigned long long)e.gerados, (unsigned long long)e.lidos,
-           (unsigned long long)e.descartados, (unsigned long long)e.reads);
+           (unsigned long long)e.descartados, (unsigned long long)e.reads,
+           (unsigned)e.ponteiro_real);
     return 0;
 }
 
@@ -69,6 +70,14 @@ static int cmd_mode(int modo)
     if (executar_ioctl(VMOUSE_SET_MODE, &modo, "VMOUSE_SET_MODE"))
         return 1;
     printf("modo %s\n", nome_modo(modo));
+    return 0;
+}
+
+static int cmd_real(int ligar)
+{
+    if (executar_ioctl(VMOUSE_SET_REAL, &ligar, "VMOUSE_SET_REAL"))
+        return 1;
+    printf("ponteiro real %s\n", ligar ? "ligado (Ctrl+C no teclado desliga)" : "desligado");
     return 0;
 }
 
@@ -251,12 +260,32 @@ static int cmd_invalido(void)
     return executar_ioctl(_IO(VMOUSE_IOCTL_MAGIC, 99), NULL, "ioctl invalido");
 }
 
+static int cmd_info(void)
+{
+    struct vdaemon_info info;
+
+    if (executar_ioctl(VMOUSE_GET_INFO, &info, "VMOUSE_GET_INFO"))
+        return 1;
+    printf("pid=%d dono_uid=%u ativo_ha=%llu tempo_limite=%u tempo_restante=%u\n",
+           (int)info.pid, (unsigned)info.dono_uid, (unsigned long long)info.ativo_ha,
+           (unsigned)info.tempo_limite, (unsigned)info.tempo_restante);
+    return 0;
+}
+
+static int cmd_shutdown(void)
+{
+    if (executar_ioctl(VMOUSE_SHUTDOWN, NULL, "VMOUSE_SHUTDOWN"))
+        return 1;
+    printf("daemon encerrando\n");
+    return 0;
+}
+
 static int uso(void)
 {
     fprintf(stderr,
             "uso: mouse_client [view [segundos] | state | pause | resume |\n"
             "                   mode <0|1> | reset | inject <dx> <dy> [botao] |\n"
-            "                   dump [n] | invalido]\n");
+            "                   dump [n] | real <0|1> | info | shutdown | invalido]\n");
     return 2;
 }
 
@@ -295,6 +324,9 @@ int main(int argc, char *argv[])
         int n = argc > 2 ? atoi(argv[2]) : 20;
         return cmd_dump(n);
     }
+    if (strcmp(cmd, "real") == 0 && argc == 3) return cmd_real(atoi(argv[2]));
+    if (strcmp(cmd, "info") == 0) return cmd_info();
+    if (strcmp(cmd, "shutdown") == 0) return cmd_shutdown();
     if (strcmp(cmd, "invalido") == 0) return cmd_invalido();
     return uso();
 }

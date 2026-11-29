@@ -1,16 +1,50 @@
 #include "operations.h"
+#include "controle.h"
 #include "device.h"
 #include "log.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static size_t *posicao_da_sessao(struct fuse_file_info *fi)
+/* Sessoes abertas: o destroy libera as que nao receberam release (ex.: SHUTDOWN). */
+struct sessao {
+    size_t posicao;
+    struct sessao *ant, *prox;
+};
+
+static struct sessao *g_sessoes;
+static pthread_mutex_t g_lock_sessoes = PTHREAD_MUTEX_INITIALIZER;
+
+static struct sessao *sessao_de(struct fuse_file_info *fi)
 {
-    return (size_t *)(uintptr_t)fi->fh;
+    return (struct sessao *)(uintptr_t)fi->fh;
+}
+
+static void sessao_inserir(struct sessao *s)
+{
+    pthread_mutex_lock(&g_lock_sessoes);
+    s->prox = g_sessoes;
+    if (g_sessoes != NULL)
+        g_sessoes->ant = s;
+    g_sessoes = s;
+    pthread_mutex_unlock(&g_lock_sessoes);
+}
+
+static void sessao_remover(struct sessao *s)
+{
+    pthread_mutex_lock(&g_lock_sessoes);
+    if (s->ant != NULL)
+        s->ant->prox = s->prox;
+    else
+        g_sessoes = s->prox;
+    if (s->prox != NULL)
+        s->prox->ant = s->ant;
+    pthread_mutex_unlock(&g_lock_sessoes);
+    free(s);
 }
 
 static void registrar(const char *operacao, ssize_t resultado)
@@ -27,25 +61,29 @@ static void vbuf_init(void *userdata, struct fuse_conn_info *conn)
     (void)userdata;
     log_info("sessao CUSE iniciada (protocolo FUSE %u.%u)",
              conn->proto_major, conn->proto_minor);
+    controle_iniciar();
 }
 
 static void vbuf_destroy(void *userdata)
 {
     (void)userdata;
+    while (g_sessoes != NULL)
+        sessao_remover(g_sessoes);
     log_info("sessao CUSE encerrada");
 }
 
 static void vbuf_open(fuse_req_t req, struct fuse_file_info *fi)
 {
-    size_t *posicao = calloc(1, sizeof(*posicao));
-    if (posicao == NULL) {
+    struct sessao *s = calloc(1, sizeof(*s));
+    if (s == NULL) {
         device_count_error();
         log_erro("open: sem memoria para o cursor de leitura");
         fuse_reply_err(req, ENOMEM);
         return;
     }
 
-    fi->fh = (uintptr_t)posicao;
+    sessao_inserir(s);
+    fi->fh = (uintptr_t)s;
     fi->nonseekable = 1;
     device_count_open();
     log_debug("open");
@@ -54,7 +92,7 @@ static void vbuf_open(fuse_req_t req, struct fuse_file_info *fi)
 
 static void vbuf_release(fuse_req_t req, struct fuse_file_info *fi)
 {
-    free(posicao_da_sessao(fi));
+    sessao_remover(sessao_de(fi));
     log_debug("release");
     fuse_reply_err(req, 0);
 }
@@ -67,7 +105,7 @@ static void vbuf_read(fuse_req_t req, size_t size, off_t off,
     (void)off;
 
     ssize_t lidos = device_read(dados, size < sizeof(dados) ? size : sizeof(dados),
-                                posicao_da_sessao(fi));
+                                &sessao_de(fi)->posicao);
     registrar("read", lidos);
     if (lidos < 0) {
         fuse_reply_err(req, (int)-lidos);
@@ -104,6 +142,12 @@ static const char *nome_ioctl(unsigned int cmd)
         return "VBUF_GET_MODE";
     case VBUF_GET_SIZE:
         return "VBUF_GET_SIZE";
+    case VBUF_SHUTDOWN:
+        return "VBUF_SHUTDOWN";
+    case VBUF_GET_INFO:
+        return "VBUF_GET_INFO";
+    case VBUF_CLEAR_LINE:
+        return "VBUF_CLEAR_LINE";
     }
     return "desconhecido";
 }
@@ -145,6 +189,24 @@ static int alterar_modo(const void *in_buf, size_t in_bufsz)
     return resultado;
 }
 
+static int limpar_linha(const void *in_buf, size_t in_bufsz)
+{
+    uint32_t linha;
+    ssize_t removidos;
+
+    if (in_bufsz != sizeof(linha)) {
+        device_count_error();
+        return -EINVAL;
+    }
+    memcpy(&linha, in_buf, sizeof(linha));
+
+    removidos = device_clear_line(linha);
+    if (removidos < 0)
+        return (int)removidos;
+    log_info("linha %u removida (%zd bytes)", linha, removidos);
+    return 0;
+}
+
 static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
                        struct fuse_file_info *fi, unsigned flags,
                        const void *in_buf, size_t in_bufsz, size_t out_bufsz)
@@ -168,6 +230,9 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
     case VBUF_SET_MODE:
         responder_status(req, alterar_modo(in_buf, in_bufsz));
         break;
+    case VBUF_CLEAR_LINE:
+        responder_status(req, limpar_linha(in_buf, in_bufsz));
+        break;
     case VBUF_GET_STATS: {
         struct vbuf_stats stats;
         device_get_stats(&stats);
@@ -182,6 +247,22 @@ static void vbuf_ioctl(fuse_req_t req, int cmd, void *arg,
     case VBUF_GET_SIZE: {
         uint64_t tamanho = device_get_size();
         responder_dados(req, &tamanho, sizeof(tamanho), out_bufsz);
+        break;
+    }
+    case VBUF_GET_INFO: {
+        struct vdaemon_info info;
+        controle_info(&info);
+        responder_dados(req, &info, sizeof(info), out_bufsz);
+        break;
+    }
+    case VBUF_SHUTDOWN: {
+        int resultado = controle_autorizar(req, "SHUTDOWN");
+        if (resultado < 0)
+            device_count_error();
+        responder_status(req, resultado);
+        /* Depois da resposta, para o cliente receber o OK antes do fim. */
+        if (resultado == 0)
+            controle_encerrar();
         break;
     }
     default:
