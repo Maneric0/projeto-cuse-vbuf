@@ -1,5 +1,49 @@
 # vbuf e vmouse: drivers de caractere em espaço de usuário (CUSE)
 
+## Como rodar
+
+**VM:** Ubuntu 22.04 LTS com área de trabalho e acesso à internet (testado no VirtualBox,
+2 CPUs e 4 GB de RAM). O projeto só precisa do módulo `cuse` do kernel e da libfuse3,
+presentes nas versões LTS mais novas: também rodou no Ubuntu 26.04, e o 24.04 LTS usa os
+mesmos pacotes.
+
+### 1. Preparar a VM (uma vez)
+
+```bash
+sudo systemctl disable --now apt-daily.timer apt-daily-upgrade.timer
+sudo apt update && sudo apt install -y git make
+git clone https://github.com/Maneric0/projeto-cuse-vbuf.git
+cd projeto-cuse-vbuf
+make setup
+make
+```
+
+- A primeira linha desliga as atualizações automáticas do Ubuntu, que travam a VM enquanto
+  rodam em segundo plano.
+- `make setup` instala as dependências (compilador, libfuse3, ferramentas de teste e
+  Tkinter), carrega o módulo `cuse` e libera `/dev/vbuf` e `/dev/vmouse` para todos os
+  usuários. Ele pede a senha do `sudo` durante a instalação.
+- `make` compila os daemons e os clientes com o seu usuário (sem `sudo`, para os arquivos
+  compilados não ficarem só para o root).
+
+### 2. Rodar
+
+```bash
+sudo make start            # sobe /dev/vbuf e /dev/vmouse; encerram sozinhos em 30 min
+sudo make start TEMPO=0    # ou: sem limite de tempo
+make painel                # painel gráfico (terminal aberto na área de trabalho da VM)
+make stop                  # encerra os dois
+```
+
+Só o `make start` precisa de `sudo`: criar os dispositivos exige root.
+
+No VirtualBox, deixe **Entrada → Integração do Mouse**
+desmarcada para ver o ponteiro real do vmouse andar; o Ctrl direito solta o mouse da VM.
+
+---
+
+## O que é
+
 Dois drivers de dispositivo de caractere escritos como **processos comuns**, sem módulo de
 kernel, usando CUSE (libfuse3):
 
@@ -12,90 +56,9 @@ kernel, usando CUSE (libfuse3):
 O módulo `cuse.ko` do kernel recebe cada syscall feita no `/dev` e a repassa ao daemon
 correspondente, que mantém o estado do dispositivo e responde.
 
----
+## Usar os dispositivos
 
-## Como executar (passo a passo)
-
-**Ambiente:** Ubuntu 22.04 (máquina virtual) com acesso à internet. Antes da primeira
-execução, prepare a VM conforme [`docs/setup.md`](docs/setup.md): atualizações
-automáticas desligadas e integração do mouse do VirtualBox desligada.
-Todos os comandos abaixo são executados **como root**, num terminal aberto conforme o passo 1.
-
-### 1. Abrir um terminal como root
-
-Abra o Terminal do Ubuntu e digite:
-
-```bash
-sudo su -
-```
-
-Digite a senha do seu usuário. O prompt passa a terminar em `#` (ex.: `root@ubuntu:~#`).
-**Todos os passos seguintes são feitos neste terminal.** Se abrir outro terminal, repita
-este passo e o `cd` do passo 2.
-
-### 2. Colocar o projeto em `/root/projeto-cuse-vbuf`
-
-Escolha **uma** opção:
-
-**A) Baixar do GitHub**
-```bash
-apt update && apt install -y git
-git clone https://github.com/Maneric0/projeto-cuse-vbuf.git /root/projeto-cuse-vbuf
-cd /root/projeto-cuse-vbuf
-```
-
-**B) Usar uma pasta já copiada para a VM** (zip extraído, pendrive, pasta compartilhada)
-```bash
-cp -r /CAMINHO/DA/PASTA/DO/PROJETO /root/projeto-cuse-vbuf
-cd /root/projeto-cuse-vbuf
-```
-
-Confira: `ls` deve mostrar `Makefile`, `README.md`, `src`, `scripts`, `tests`, `ui` e `docs`.
-
-### 3. Instalar as dependências (uma única vez)
-
-```bash
-bash scripts/setup_env.sh
-```
-
-Instala compilador, libfuse3, ferramentas de teste e Tkinter, e carrega o módulo `cuse`.
-As últimas linhas devem mostrar:
-
-```
---- verificacao ---
-cuse                   ...          ← módulo carregado
-crw------- 1 root root 10, 203 ... /dev/cuse
-3.10.5                              ← versão da libfuse3
-```
-
-### 4. Compilar
-
-```bash
-make
-```
-
-Termina sem erros e cria quatro programas na pasta: `vbuf`, `vmouse`, `client` e
-`mouse_client`.
-
-### 5. Iniciar os dois drivers
-
-```bash
-make start
-```
-
-Saída esperada:
-
-```
-/dev/vbuf pronto (log: /tmp/vbuf.log)
-/dev/vmouse pronto (log: /tmp/vmouse.log)
-Os daemons encerram sozinhos em 1800 s. Para parar antes: make stop
-```
-
-Os daemons rodam em segundo plano e **se encerram sozinhos após 30 minutos**, para não
-ficarem rodando indefinidamente. Para outro limite: `make start TEMPO=3600`
-(`TEMPO=0` = sem limite, o recomendado para a apresentação).
-
-### 6. Usar os dispositivos
+Com os daemons rodando, na pasta do projeto:
 
 **Buffer (`/dev/vbuf`)**:
 
@@ -121,70 +84,30 @@ cat /dev/vbuf                 # erro esperado: Resource temporarily unavailable
 ./mouse_client dump 4         # eventos lidos: REL_X, REL_Y, BTN_LEFT, SYN_REPORT
 ./mouse_client resume
 ./mouse_client real 1         # ponteiro real: o mouse da tela segue o vmouse
-./mouse_client inject 200 0   # o ponteiro da tela anda junto
-./mouse_client real 0         # ou Ctrl+C no teclado
+./mouse_client real 0         # ou Ctrl+C (Ctrl esquerdo) no teclado
 ```
 
-### 7. Rodar os testes automatizados
-
-```bash
-make test
-```
-
-Roda o teste unitário do vbuf e todas as suítes de integração contra os dispositivos
-(básico, ioctl, erros, estados, 50 escritores simultâneos e mouse). A última linha deve ser:
-
-```
-TODAS AS SUITES PASSARAM
-```
-
-### 8. Painel gráfico (opcional, precisa da área de trabalho da VM)
-
-```bash
-make painel
-```
-
-Abre uma janela que mostra o estado dos dois drivers em tempo real e permite mudar o modo,
-escrever/ler o buffer, controlar o mouse (inclusive o ponteiro real) e iniciar/parar os
-daemons. O terminal precisa
-ter sido aberto dentro da área de trabalho da VM, não por SSH. Detalhes em
+O painel (`make painel`) faz o mesmo por botões; detalhes em
 [`docs/painel.md`](docs/painel.md).
 
-Para ver o ponteiro real andando, a integração do mouse do VirtualBox precisa estar
-desligada (`docs/setup.md`, seção 3). Com o ponteiro real ligado, **Ctrl+C** (Ctrl
-esquerdo) devolve o mouse. Feche o painel antes de rodar `make test`: ele também lê a
-fila do mouse.
-
-### 9. Encerrar
-
-```bash
-make stop
-```
-
-Saída esperada:
-
-```
-/dev/vbuf removido
-/dev/vmouse removido
-```
-
-### Se algo der errado
+## Se algo der errado
 
 | Mensagem | Solução |
 |---|---|
-| `Could not get lock /var/lib/dpkg/lock` | O Ubuntu está atualizando em segundo plano. Aguarde terminar, repita o comando e desligue as atualizações automáticas (`docs/setup.md`, seção 2). |
-| A VM fica lenta ou trava ao digitar, e só volta quando o mouse mexe | Atualização automática rodando em segundo plano: `docs/setup.md`, seção 2. |
-| `fuse3 ... not found` ou `fuse_lowlevel.h: No such file` | O passo 3 não foi concluído: `bash scripts/setup_env.sh`. |
-| `Permission denied` | O terminal não está como root: repita os passos 1 e 2. |
-| `make: *** No targets specified and no makefile found` | Você não está na pasta do projeto: `cd /root/projeto-cuse-vbuf`. |
-| `/dev/vbuf: No such file or directory` | Os daemons estão parados (ou passaram os 30 minutos): `make start`. |
-| `ERRO: /dev/vbuf nao apareceu` | Carregue o módulo e tente de novo: `modprobe cuse && make start`. |
-| `/dev/vbuf ja existe` no `make start` | Os daemons já estão rodando. Para reiniciar: `make stop && make start`. |
-| `nenhuma sessao grafica encontrada` (painel) | Abra o terminal pela área de trabalho da VM. O painel é opcional: os passos 6 e 7 cobrem as mesmas funções. |
+| `Could not get lock /var/lib/dpkg/lock` | O Ubuntu está atualizando em segundo plano. Aguarde terminar e repita o comando. |
+| A VM fica lenta ou trava ao digitar, e só volta quando o mouse mexe | Atualização automática rodando: aguarde e confira se a primeira linha do passo 1 foi executada (`docs/setup.md`, seção 2). |
+| `make: command not found` | `sudo apt install -y make` |
+| `fuse3 ... not found` ou `fuse_lowlevel.h: No such file` | O `make setup` não foi concluído: rode de novo. |
+| `ERRO: rode como root` | Faltou o `sudo`: `sudo make start`. |
+| `make: *** No targets specified and no makefile found` | Você não está na pasta do projeto: `cd projeto-cuse-vbuf`. |
+| `/dev/vbuf: No such file or directory` | Os daemons estão parados (ou passaram os 30 minutos): `sudo make start`. |
+| `ERRO: /dev/vbuf nao apareceu` | Carregue o módulo e tente de novo: `sudo modprobe cuse && sudo make start`. |
+| `/dev/vbuf ja existe` no `make start` | Os daemons já estão rodando. Para reiniciar: `make stop && sudo make start`. |
+| `nenhuma sessao grafica encontrada` (painel) | Abra o terminal pela área de trabalho da VM, não pelo SSH. |
 | O ponteiro real não aparece andando, mas os cliques acontecem | Integração do mouse do VirtualBox ligada: Entrada → Integração do Mouse (desmarcar). |
 | O mouse ficou preso dentro da VM | Tecla Host do VirtualBox: Ctrl direito. |
-| `VMOUSE_SET_REAL: Operation not permitted` | Só root ou o usuário que iniciou os daemons liga o ponteiro real. |
-| `VMOUSE_SET_REAL: No such file or directory` | `/dev/uinput` ausente: `modprobe uinput`. |
+| `VMOUSE_SET_REAL: Operation not permitted` | Só root ou o usuário que iniciou os daemons liga o ponteiro real. Suba com `sudo make start`, não com `sudo su -`. |
+| `VMOUSE_SET_REAL: No such file or directory` | `/dev/uinput` ausente: `sudo modprobe uinput`. |
 | `/bin/bash^M` ou `bash\r` | Arquivos com quebra de linha do Windows: `sed -i 's/\r$//' scripts/*.sh tests/*.sh`. |
 
 ---
@@ -195,14 +118,16 @@ Saída esperada:
 
 | Comando | O que faz |
 |---|---|
+| `make setup` | instala as dependências, carrega o `cuse` e cria as regras de permissão (uma vez) |
 | `make` | compila os daemons e os clientes |
-| `make start` / `make stop` | inicia / encerra os dois daemons (`TEMPO=` define o limite em segundos) |
-| `make test` | teste unitário + todas as suítes de integração (daemons ativos) |
+| `sudo make start` / `make stop` | inicia / encerra os dois daemons (`TEMPO=` define o limite em segundos; `0` = sem limite) |
+| `make painel` / `make painel-simulado` | painel gráfico, com ou sem daemons |
+| `make test` | teste unitário + todas as suítes de integração (daemons ativos, painel fechado) |
 | `make test-unit` / `make test-unit-mouse` | testes unitários, sem daemon e sem root |
 | `make test-mouse` | unitário + integração do mouse |
-| `make test-encerramento` | SHUTDOWN, tempo máximo e daemon em segundo plano (daemons **parados**) |
-| `make painel` | painel gráfico |
+| `sudo make test-encerramento` | SHUTDOWN, tempo máximo e daemon em segundo plano (daemons **parados**) |
 | `make helgrind` / `make check` | detecção de condições de corrida / análise estática |
+| `make valgrind` / `make valgrind-mouse` | daemon em primeiro plano sob o Valgrind |
 | `make bench` | latência de cada operação (daemons ativos); amostras em `docs/metricas.csv` |
 | `make run` / `make debug` | vbuf em primeiro plano neste terminal (`debug` mostra cada requisição) |
 
@@ -222,9 +147,9 @@ Saída esperada:
 ### Executar um daemon manualmente
 
 ```bash
-./vbuf -f            # primeiro plano; Ctrl+C encerra
-./vbuf -f -d         # com o log de cada requisição
-./vbuf -t 600        # segundo plano, encerra sozinho após 600 s
+sudo ./vbuf -f            # primeiro plano; Ctrl+C encerra
+sudo ./vbuf -f -d         # com o log de cada requisição
+sudo ./vbuf -t 600        # segundo plano, encerra sozinho após 600 s
 ```
 
 As mesmas opções valem para o `./vmouse`. O encerramento ocorre por `Ctrl+C`, SIGTERM, ioctl

@@ -76,5 +76,5 @@ O painel gráfico não abre pelo SSH: ele precisa de um terminal da área de tra
 ## 6. Levar o projeto para a VM sem Git
 
 Use a pasta compartilhada do VirtualBox (Dispositivos → Inserir imagem de CD dos
-Adicionais para Convidado, instalar, reiniciar) e copie a pasta para dentro da VM
-(passo 2, opção B, do `README.md`).
+Adicionais para Convidado, instalar, reiniciar), copie a pasta para dentro da VM e siga o
+`README.md` a partir do `cd` para a pasta copiada.

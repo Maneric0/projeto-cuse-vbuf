@@ -2,8 +2,8 @@
 CC          ?= cc
 PKG_CONFIG  ?= pkg-config
 
-FUSE_CFLAGS := $(shell $(PKG_CONFIG) --cflags fuse3)
-FUSE_LIBS   := $(shell $(PKG_CONFIG) --libs fuse3)
+FUSE_CFLAGS := $(shell $(PKG_CONFIG) --cflags fuse3 2>/dev/null)
+FUSE_LIBS   := $(shell $(PKG_CONFIG) --libs fuse3 2>/dev/null)
 
 CPPFLAGS += -DFUSE_USE_VERSION=31 -D_FILE_OFFSET_BITS=64 -Isrc $(FUSE_CFLAGS)
 CFLAGS   ?= -O0 -g
@@ -24,7 +24,7 @@ MOUSE_CLIENT = mouse_client
 UNIT_MOUSE = tests/mouse_unit
 BENCH      = tests/bench
 
-.PHONY: all clean start stop run run-mouse debug test test-unit test-unit-mouse \
+.PHONY: all clean setup start stop run run-mouse debug test test-unit test-unit-mouse \
         test-mouse test-encerramento check helgrind valgrind valgrind-mouse install \
         painel painel-simulado bench
 
@@ -54,6 +54,10 @@ $(BENCH): tests/bench.c src/ioctl_cmds.h src/mouse_ioctl.h src/daemon_info.h
 
 %.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# Dependencias, modulo cuse e regras udev (uma vez); o script pede o sudo quando precisa
+setup:
+	bash scripts/setup_env.sh
 
 # Sobe vbuf e vmouse em segundo plano (como root); TEMPO em segundos, 0 = sem limite.
 TEMPO ?= 1800
