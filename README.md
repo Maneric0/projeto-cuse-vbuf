@@ -29,16 +29,17 @@ make
 ### 2. Rodar
 
 ```bash
-sudo make start            # sobe /dev/vbuf e /dev/vmouse; encerram sozinhos em 30 min
-sudo make start TEMPO=0    # ou: sem limite de tempo
-make painel                # painel gráfico (terminal aberto na área de trabalho da VM)
-make stop                  # encerra os dois
+sudo make start    # sobe /dev/vbuf e /dev/vmouse (encerram em 30 min; sem limite: sudo make start TEMPO=0)
+make painel        # painel gráfico (terminal aberto na área de trabalho da VM)
+make stop          # encerra os dois
 ```
 
 Só o `make start` precisa de `sudo`: criar os dispositivos exige root.
 
-No VirtualBox, deixe **Entrada → Integração do Mouse**
-desmarcada para ver o ponteiro real do vmouse andar; o Ctrl direito solta o mouse da VM.
+**Para o ponteiro real do vmouse aparecer andando:** na janela da VM, no menu de cima do
+VirtualBox, clique em **Entrada** e desmarque **Integração do Mouse** (atalho: Ctrl direito
++ I). Com ela desmarcada, a VM prende o mouse quando você clica dentro dela; o **Ctrl
+direito** solta o mouse de volta para o Windows.
 
 ---
 
